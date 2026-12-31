@@ -89,7 +89,21 @@ local STYLE = {
   BTN_CTA_BLUE_PRESS    = make_color(41, 102, 168, 255),
   BTN_DISABLED_BG_COLOR = make_color(140, 125, 107, 255),
   BTN_DISABLED_TXT_COLOR= make_color(213, 202, 184, 255),
-  ROW_SELF_BG_COLOR     = make_color(255, 241, 196, 255),
+  ROW_SELF_BG_COLOR     = make_color(38, 84, 138, 255),
+
+  -- #237 竞技主题色板（深海蓝底、青色亮边、雪白文字与深色描边）
+  ICE_DEEP_BG_COLOR         = make_color(20, 45, 82, 255),
+  ICE_DEEP_MID_COLOR        = make_color(32, 70, 118, 255),
+  ICE_CYAN_BORDER_COLOR     = make_color(85, 206, 255, 255),
+  ICE_SNOW_TEXT_COLOR       = make_color(244, 252, 255, 255),
+  ICE_OUTLINE_COLOR         = make_color(8, 20, 40, 255),
+  ICE_ORANGE_COLOR          = make_color(255, 145, 61, 255),
+  ICE_ORANGE_PRESS_COLOR    = make_color(214, 108, 36, 255),
+  ICE_GOLD_COLOR            = make_color(255, 211, 78, 255),
+  ICE_LIFE_GREEN_COLOR      = make_color(81, 232, 132, 255),
+  ICE_DANGER_RED_COLOR      = make_color(255, 73, 92, 255),
+  ICE_ROW_ALT_BG_COLOR      = make_color(30, 62, 108, 255),
+  ICE_SCRIM_COLOR           = make_color(10, 26, 52, 255),
 
   LOSS_CARD_BG_COLOR          = make_color(255, 244, 240, 255),
   LOSS_CARD_BORDER_COLOR      = make_color(224, 107, 92, 255),
@@ -551,19 +565,40 @@ function UiStyle.CreateColorBtn(world, opts, api)
       hAlign       = opts.hAlign,
       vAlign       = opts.vAlign,
       touchEnabled = false,
+      outlineEnabled = opts.outlineEnabled,
+      outlineColor   = opts.outlineColor,
+      outlineWidth   = opts.outlineWidth,
     }, resolved)
   end
 
   local conns = {}
+  local pressScale = type(opts.pressScale) == "number" and opts.pressScale or nil
   local state = { disabled = isDisabled, normal = normalColor, press = pressColor, dis = disabledColor }
+
+  local function set_press_scale(scaleVal)
+    if not pressScale then
+      return
+    end
+    pcall(function()
+      if resolved.Vector3 and resolved.Vector3.New then
+        root.Scale = resolved.Vector3.New(scaleVal, scaleVal, 1)
+      elseif _G.Vector3 and _G.Vector3.New then
+        root.Scale = _G.Vector3.New(scaleVal, scaleVal, 1)
+      else
+        root.Scale = { x = scaleVal, y = scaleVal, z = 1 }
+      end
+    end)
+  end
 
   bind_signal(root.OnTouchBegan, function()
     if not state.disabled then
       root.Color = state.press
+      set_press_scale(pressScale)
     end
   end, conns)
   bind_signal(root.OnTouchEnded, function()
     root.Color = state.disabled and state.dis or state.normal
+    set_press_scale(1)
   end, conns)
 
   if opts.onClick then
@@ -589,6 +624,9 @@ function UiStyle.CreateColorBtn(world, opts, api)
   function handle.setDisabled(disabled)
     state.disabled = (disabled == true)
     root.Color = state.disabled and state.dis or state.normal
+    if state.disabled then
+      set_press_scale(1)
+    end
   end
   return handle
 end
@@ -637,6 +675,7 @@ function UiStyle.CreateModalShell(world, opts, api)
   })
 
   local scrimOpacity = opts.scrimOpacity ~= nil and opts.scrimOpacity or STYLE.MASK_OVERLAY_OPACITY
+  local scrimTouch = (opts.scrimTouchEnabled ~= false)
   local scrim = world:CreateUnit("EUIImage", {
     Parent              = mask,
     Name                = opts.scrimName or ("scrim_" .. baseName),
@@ -646,8 +685,8 @@ function UiStyle.CreateModalShell(world, opts, api)
     Position            = to_vec2(resolved, sw * 0.5, sh * 0.5),
     Size                = to_vec2(resolved, sw, sh),
     Opacity             = scrimOpacity,
-    TouchEnabled        = true,
-    SwallowTouchEnabled = true,
+    TouchEnabled        = scrimTouch,
+    SwallowTouchEnabled = scrimTouch,
     LocalZOrder         = 0,
   })
 
