@@ -277,7 +277,7 @@ describe("issue-246 招式情境提示：进阶条件与单动作聚焦", functi
     rt = nil
   end)
 
-  it("无敌盾清除 protectedEnd 但新手保护 20s 未结束时仍不提示，保护到期后可触发", function()
+  it("无敌盾清除 protectedEnd 时同步清零教学保护额度并允许情境提示", function()
     host = FakeHost.new({ start_time = 100.0, seed = 24611 })
     rt = Runtime.new(host.ports, { aiEnabled = false, targetPopulation = 0, maxBots = 0 })
     assert.is_true(rt:on_player_join("p1", "Hero"))
@@ -298,8 +298,9 @@ describe("issue-246 招式情境提示：进阶条件与单动作聚焦", functi
     CombatTestHelpers.gm_apply_shield(rt, "p1")
     assert.is_false(rt:get_player_snapshot("p1").isProtected)
     session.stepAndPump(2)
-    assert.is_false(session.fx.byName.panel_skillHint.Visible, "新手保护倒计时未结束且未跳过时不应弹出招式提示")
-    assert.is_false(rt:get_player_snapshot("p1").tutorial.hintExpandShown)
+    assert.are.equal(0.0, rt:get_player_snapshot("p1").tutorial.protectionRemain)
+    assert.is_true(session.fx.byName.panel_skillHint.Visible)
+    assert.is_true(rt:get_player_snapshot("p1").tutorial.hintExpandShown)
 
     advance_clock(host, rt, 21.0)
     host:set_player_position("p2", 124.5, 2.0, 120.0)

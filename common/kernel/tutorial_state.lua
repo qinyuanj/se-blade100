@@ -1,7 +1,9 @@
+local Config = require("common.kernel.config")
+
 local TutorialState = {}
 
-TutorialState.MAX_PROTECTION_SECONDS = 20.0
-TutorialState.MOVE_DISTANCE = 0.15
+TutorialState.MAX_PROTECTION_SECONDS = Config.TUTORIAL_PROTECTION_SECONDS
+TutorialState.MOVE_DISTANCE = Config.TUTORIAL_MOVE_DISTANCE
 
 TutorialState.STATUS = {
   ACTIVE = "active",

@@ -215,7 +215,7 @@ describe("blade100 加刀后交战教学 (#242 tutorial_combat)", function()
     assert.is_false(fx.byName.panel_tutorialProtection.Visible)
   end)
 
-  it("COMBAT 中对真人刀阵命中造成实际生命扣减时完成教学、清理引导、衔接出生保护并跨房保留", function()
+  it("COMBAT 中对真人刀阵命中造成实际生命扣减时完成教学、清理引导且不刷新保护并跨房保留", function()
     local host = FakeHost.new({
       start_time = 200.0,
       seed = 24202,
@@ -239,12 +239,7 @@ describe("blade100 加刀后交战教学 (#242 tutorial_combat)", function()
     assert.is_false(completed.tutorial.active)
     assert.is_true(completed.tutorial.rewardClaimed)
     assert.are.equal(0.0, completed.tutorial.protectionRemain)
-    assert.is_true(completed.isProtected)
-    assert.is_near(
-      host.ports.clock.now() + Config.spawn_protected_duration(rt.players.p1),
-      completed.protectedEnd,
-      1e-6
-    )
+    assert.is_false(completed.isProtected)
 
     local progress = find_last_ui_message(host, "p1", "tutorial_progress")
     assert.are.equal("tutorial_completed", progress.event)
@@ -559,7 +554,7 @@ describe("blade100 加刀后交战教学 (#242 tutorial_combat)", function()
     local hintMsg = find_last_ui_message(host, "p1", "tutorial_progress")
     assert.are.equal("relearn_hint", hintMsg.event)
     assert.is_true(hintMsg.hintOnly)
-    assert.is_false(hintMsg.canSkip)
+    assert.is_true(hintMsg.canSkip)
     assert.is_true(hintMsg.active)
     assert.is_nil(hintMsg.target)
 
@@ -571,7 +566,7 @@ describe("blade100 加刀后交战教学 (#242 tutorial_combat)", function()
     assert.is_false(fx.byName.panel_tutorialProtection.Visible)
     assert.is_false(fx.byName.img_tutorialArrow.Visible)
     assert.is_false(fx.byName.panel_tutorialTargetHighlight.Visible)
-    assert.is_false(fx.byName.btn_skipTutorial.Visible)
+    assert.is_true(fx.byName.btn_skipTutorial.Visible)
 
     local persistent = rt:get_player_snapshot("p1")
     assert.are.equal("completed", persistent.tutorial.status)
@@ -626,6 +621,50 @@ describe("blade100 加刀后交战教学 (#242 tutorial_combat)", function()
     assert.is_true(rt:on_intent("p1", { kind = Config.INTENT_KIND.SKIP_TUTORIAL }).ok)
     host:tick_frames(rt, 160, DT)
     assert.is_true(rt:on_intent("p1", { kind = Config.INTENT_KIND.RELEARN_TUTORIAL }).ok)
+
+    local px, _, pz = host.ports.world.get_player_position("p1")
+    for step = 1, 5 do
+      host:set_player_position("p1", px + step * 0.1, Config.SPAWN_DEFAULT_Y, pz)
+      host:tick_frames(rt, 1, DT)
+    end
+    local iceTarget
+    for _, ice in pairs(rt.arena:get_ice_view()) do
+      if not ice.tutorialOwnerId and (ice.hp or 0) > 0 then
+        iceTarget = ice
+        break
+      end
+    end
+    assert.is_not_nil(iceTarget)
+    for _ = 1, 90 do
+      host:set_player_position("p1", iceTarget.x - 1.8, iceTarget.y, iceTarget.z)
+      host:set_player_position("p2", 120.0, Config.SPAWN_DEFAULT_Y, 120.0)
+      host:tick_frames(rt, 1, DT)
+      if rt.arena:get_ice_view()[iceTarget.id] == nil then
+        break
+      end
+    end
+    local dropX, dropY, dropZ = host.ports.world.get_player_position("p1")
+    local ordinaryDrop = rt.arena:spawn_drop({
+      source = "ice",
+      rewardKind = "upgrade",
+      rewardId = "blade_count",
+      rewardType = Config.UPGRADE_TYPE.BLADE_COUNT,
+      originX = dropX,
+      originZ = dropZ,
+      x = dropX,
+      y = dropY or Config.SPAWN_DEFAULT_Y,
+      z = dropZ,
+      pickupLockSec = 0,
+      ttlSec = 30,
+    }, host.ports.clock.now())
+    assert.is_not_nil(ordinaryDrop)
+    for _ = 1, 40 do
+      host:set_player_position("p1", ordinaryDrop.x, ordinaryDrop.y, ordinaryDrop.z)
+      host:tick_frames(rt, 1, DT)
+      if rt.arena:get_drop_view()[ordinaryDrop.id] == nil then
+        break
+      end
+    end
     assert.is_true(hit_until_hp_drop(host, rt, "p1", "p2"))
 
     local snap = rt:get_player_snapshot("p1")

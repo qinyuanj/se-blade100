@@ -386,7 +386,7 @@ function UiHudView:UpdateTutorial(state, now)
   if not self.initialized then
     return
   end
-  local active = type(state) == "table" and state.active == true
+  local active = type(state) == "table" and state.active == true and state.hintOnly ~= true
   if active ~= self._tutorialActive then
     self._tutorialActive = active
     self._stats:set_suppressed(active)

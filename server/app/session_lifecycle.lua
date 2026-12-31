@@ -189,6 +189,7 @@ end
 
 local function commit_spawn_into_arena(ctx, player, now)
   player.lifeId = SessionLifecycle.allocate_life_id(ctx)
+  player.lifeStartedAt = now
   SessionLifecycle.reset_multi_kill(player)
   SessionLifecycle.reset_kill_streak(player)
   player.state = Config.PLAYER_STATE.SPAWNING
@@ -292,6 +293,7 @@ function SessionLifecycle.on_player_join(ctx, userId, name, sessionToken)
     isRedName = false,
     respawnCount = 0,
     lifeId = 0,
+    lifeStartedAt = now,
     deathSeq = 0,
     deathTick = nil,
     respawnRemain = 0.0,
@@ -350,6 +352,7 @@ function SessionLifecycle.spawn_bot_entity(ctx, botUid, displayName, tierId, arc
     isRedName = false,
     respawnCount = 0,
     lifeId = 0,
+    lifeStartedAt = now,
     deathSeq = 0,
     deathTick = nil,
     respawnRemain = 0.0,

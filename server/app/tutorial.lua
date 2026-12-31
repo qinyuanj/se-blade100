@@ -18,6 +18,13 @@ local function is_real_player(player)
   return not Config.is_virtual_user_id(player.userId)
 end
 
+local function is_valid_tutorial_victim(victim)
+  if not victim or victim.isDummy or Config.is_dummy_user_id(victim.userId) then
+    return false
+  end
+  return victim.isBot == true or is_real_player(victim)
+end
+
 local function get_player_pos(ctx, userId)
   local world = ctx._world
   if not world then
@@ -247,6 +254,9 @@ local function target_from_drop(player, drop)
 end
 
 local function build_target_payload(ctx, player)
+  if player and player._tutorialRelearn and player._tutorialRelearn.active then
+    return nil
+  end
   local target = player and player._tutorialTarget or nil
   if type(target) ~= "table" then
     return nil
@@ -415,11 +425,34 @@ function Tutorial.set_last_position(player, x, z)
 end
 
 function Tutorial.on_ice_broken(ctx, ice, hit, drop, now)
-  if not ice or not ice.tutorialOwnerId or not hit then
+  if not ice or not hit then
     return
   end
   local player = ctx.players and ctx.players[hit.userId]
   if not is_real_player(player) or not player.tutorial then
+    return
+  end
+  local relearn = player._tutorialRelearn
+  if relearn and relearn.active then
+    local nextStep = nil
+    if relearn.step == TutorialState.STEP.BREAK_ICE then
+      nextStep = TutorialState.STEP.PICKUP
+    elseif relearn.step == TutorialState.STEP.MOVE then
+      nextStep = TutorialState.STEP.BREAK_ICE
+    end
+    if nextStep then
+      relearn.step = nextStep
+      Tutorial.notify(ctx, player, now, {
+        event = "relearn_step",
+        completedStep = TutorialState.STEP.BREAK_ICE,
+        nextStep = nextStep,
+        feedback = "破冰成功，继续下一步！",
+        feedbackUntil = now + 1.2,
+      })
+    end
+    return
+  end
+  if not ice.tutorialOwnerId then
     return
   end
   if tostring(hit.userId) ~= tostring(ice.tutorialOwnerId) then
@@ -454,10 +487,6 @@ function Tutorial.on_drop_pickup(ctx, picker, drop, info, now)
   if not is_real_player(picker) or not picker.tutorial or not drop then
     return
   end
-  local state = picker.tutorial
-  if not TutorialState.is_active(state) or state.rewardClaimed or state.guaranteeEnded then
-    return
-  end
   local data = type(info) == "table" and info or {}
   local beforeCount = data.bladeCountBefore or 0
   local afterCount = data.bladeCountAfter or 0
@@ -465,6 +494,29 @@ function Tutorial.on_drop_pickup(ctx, picker, drop, info, now)
   local bladeChange = data.bladeChange
   if bladeChange == nil then
     bladeChange = increased and "new_blade" or "none"
+  end
+  local relearn = picker._tutorialRelearn
+  if relearn and relearn.active then
+    local nextStep = nil
+    if relearn.step == TutorialState.STEP.PICKUP then
+      nextStep = increased and TutorialState.STEP.COMBAT or TutorialState.STEP.BLADE_COUNT
+    elseif relearn.step == TutorialState.STEP.BLADE_COUNT and increased then
+      nextStep = TutorialState.STEP.COMBAT
+    end
+    if nextStep then
+      relearn.step = nextStep
+      Tutorial.notify(ctx, picker, now, {
+        event = "relearn_step",
+        nextStep = nextStep,
+        bladeChange = bladeChange,
+        feedback = TutorialState.hint_for(nextStep),
+      })
+    end
+    return
+  end
+  local state = picker.tutorial
+  if not TutorialState.is_active(state) or state.rewardClaimed or state.guaranteeEnded then
+    return
   end
   local isTutorialDrop = drop.tutorialOwnerId ~= nil
     and tostring(drop.tutorialOwnerId) == tostring(picker.userId)
@@ -565,6 +617,19 @@ function Tutorial.on_stats_changed(ctx, player, now)
   if not is_real_player(player) or not player.tutorial or not player.stats then
     return
   end
+  local relearn = player._tutorialRelearn
+  if relearn and relearn.active then
+    local base = player._tutorialBaseBladeCount or Config.BASE_BLADE_COUNT
+    if relearn.step == TutorialState.STEP.BLADE_COUNT and player.stats.bladeCount > base then
+      relearn.step = TutorialState.STEP.COMBAT
+      Tutorial.notify(ctx, player, now, {
+        event = "relearn_step",
+        nextStep = TutorialState.STEP.COMBAT,
+        feedback = TutorialState.hint_for(TutorialState.STEP.COMBAT),
+      })
+    end
+    return
+  end
   local state = player.tutorial
   if not TutorialState.is_active(state) or state.rewardClaimed or state.guaranteeEnded then
     return
@@ -618,12 +683,7 @@ function Tutorial.complete_combat(ctx, player, now, feedback)
   state.guaranteeEnded = true
   remove_owned_targets(ctx, player)
   mark_tutorial_dirty(ctx, player)
-  if player.state == Config.PLAYER_STATE.ALIVE then
-    local normal = Config.spawn_protected_duration(player)
-    player.protectedEnd = now + normal
-    SyncBroadcast.sync_player(ctx, player, now)
-    SyncBroadcast.send_hud(ctx, player, now)
-  end
+  SyncBroadcast.send_hud(ctx, player, now)
   Tutorial.notify(ctx, player, now, {
     event = "tutorial_completed",
     completedStep = TutorialState.STEP.COMBAT,
@@ -640,12 +700,12 @@ function Tutorial.on_blade_damage(ctx, attackerId, victimId, damage, now)
   end
   local player = ctx.players and ctx.players[attackerId] or nil
   local victim = ctx.players and ctx.players[victimId] or nil
-  if not victim or not is_real_player(player) or not player.tutorial then
+  if not is_valid_tutorial_victim(victim) or not is_real_player(player) or not player.tutorial then
     return false
   end
   local relearn = player._tutorialRelearn
   if relearn and relearn.active then
-    if not StateMatrix.can_attack_others(player, now) then
+    if relearn.step ~= TutorialState.STEP.COMBAT or not StateMatrix.can_attack_others(player, now) then
       return false
     end
     player._tutorialRelearn = nil
@@ -666,7 +726,7 @@ function Tutorial.on_blade_damage(ctx, attackerId, victimId, damage, now)
   if not TutorialState.is_active(state) or state.step ~= TutorialState.STEP.COMBAT then
     return false
   end
-  if (state.protectionRemain or 0.0) > 0.0 or not StateMatrix.can_attack_others(player, now) then
+  if not StateMatrix.can_attack_others(player, now) then
     return false
   end
   return Tutorial.complete_combat(ctx, player, now)
@@ -692,12 +752,18 @@ local function consume_protection(player, now)
   return after <= 0.0, after ~= before
 end
 
-local function has_blade_add_experience(state)
+local function has_blade_add_experience(player)
+  local state = player and player.tutorial or nil
   if not state or state.status == TutorialState.STATUS.UNAVAILABLE then
     return false
   end
   if TutorialState.is_active(state) and (state.protectionRemain or 0.0) > 0.0 then
     return false
+  end
+  if not TutorialState.is_active(state) then
+    local baseCount = player._tutorialBaseBladeCount or Config.BASE_BLADE_COUNT
+    local bladeCount = player.stats and player.stats.bladeCount or 0
+    return bladeCount > baseCount
   end
   return TutorialState.step_index(state.step) >= TutorialState.STEP_INDEX[TutorialState.STEP.COMBAT]
 end
@@ -779,10 +845,10 @@ local function find_defense_situation(ctx, player, now)
           and not StateMatrix.is_protected(other, now)
           and not StateMatrix.is_invulnerable(other, now)
         then
-          if dist <= normalTargetReach + 0.8 + 1e-6 then
+          if dist <= normalTargetReach + Config.TUTORIAL_DEFENSE_CLOSE_MARGIN + 1e-6 then
             return true
           end
-          if dist <= normalTargetReach + 1.5 + 1e-6
+          if dist <= normalTargetReach + Config.TUTORIAL_DEFENSE_DURABILITY_MARGIN + 1e-6
             and ownDurability > 0
             and total_alive_durability(other) > ownDurability
           then
@@ -801,16 +867,33 @@ local function step_skill_hint(ctx, player, now)
   local prevKind = type(prev) == "table" and prev.kind or nil
   local expandReady = false
   local defenseReady = false
-  if has_blade_add_experience(state) then
-    expandReady = can_show_skill_hint(player, Config.BLADE_SKILL.EXPAND, now)
-      and find_expand_situation(ctx, player, now)
-    defenseReady = can_show_skill_hint(player, Config.BLADE_SKILL.DEFENSE, now)
-      and find_defense_situation(ctx, player, now)
+  local expandShown = state.hintExpandShown == true
+  local defenseShown = state.hintDefenseShown == true
+  if prevKind == nil then
+    if expandShown and defenseShown then
+      return
+    end
+    if not has_blade_add_experience(player) then
+      return
+    end
+  end
+  local canHint = has_blade_add_experience(player)
+  local needExpand = prevKind == TutorialState.SKILL_HINT.EXPAND or not expandShown
+  local needDefense = prevKind == TutorialState.SKILL_HINT.DEFENSE or not defenseShown
+  if canHint then
+    if needExpand then
+      expandReady = can_show_skill_hint(player, Config.BLADE_SKILL.EXPAND, now)
+        and find_expand_situation(ctx, player, now)
+    end
+    if needDefense then
+      defenseReady = can_show_skill_hint(player, Config.BLADE_SKILL.DEFENSE, now)
+        and find_defense_situation(ctx, player, now)
+    end
   end
 
   local nextKind = nil
-  local prevStillValid = (prevKind == TutorialState.SKILL_HINT.EXPAND and expandReady and state.hintExpandShown)
-    or (prevKind == TutorialState.SKILL_HINT.DEFENSE and defenseReady and state.hintDefenseShown)
+  local prevStillValid = (prevKind == TutorialState.SKILL_HINT.EXPAND and expandReady and expandShown)
+    or (prevKind == TutorialState.SKILL_HINT.DEFENSE and defenseReady and defenseShown)
   if prevStillValid then
     nextKind = prevKind
   elseif defenseReady and not state.hintDefenseShown then
@@ -850,10 +933,7 @@ mark_tutorial_dirty = function(ctx, player)
   end
 end
 
-local function check_move_step(ctx, player, state, now)
-  if state.step ~= TutorialState.STEP.MOVE then
-    return false
-  end
+local function has_reached_move_distance(player, ctx)
   local world = ctx._world
   local getPos = world.get_player_xyz or world.get_player_position
   if not getPos then
@@ -890,6 +970,13 @@ local function check_move_step(ctx, player, state, now)
     return false
   end
   player._tutorialMoveDist = 0.0
+  return true
+end
+
+local function check_move_step(ctx, player, state, now)
+  if state.step ~= TutorialState.STEP.MOVE or not has_reached_move_distance(player, ctx) then
+    return false
+  end
   local completedStep = state.step
   local nextStep = TutorialState.next_step(completedStep)
   state.step = nextStep
@@ -898,6 +985,21 @@ local function check_move_step(ctx, player, state, now)
     event = "step_completed",
     completedStep = completedStep,
     nextStep = nextStep,
+    feedback = "移动完成！",
+    feedbackUntil = now + 1.6,
+  })
+  return true
+end
+
+local function check_relearn_move_step(ctx, player, relearn, now)
+  if relearn.step ~= TutorialState.STEP.MOVE or not has_reached_move_distance(player, ctx) then
+    return false
+  end
+  relearn.step = TutorialState.STEP.BREAK_ICE
+  Tutorial.notify(ctx, player, now, {
+    event = "relearn_step",
+    completedStep = TutorialState.STEP.MOVE,
+    nextStep = TutorialState.STEP.BREAK_ICE,
     feedback = "移动完成！",
     feedbackUntil = now + 1.6,
   })
@@ -924,6 +1026,10 @@ function Tutorial.step_tick(ctx, now)
           player._tutorialLastClockAt = nil
         end
       end
+      local relearn = player._tutorialRelearn
+      if relearn and relearn.active and player.state == Config.PLAYER_STATE.ALIVE then
+        check_relearn_move_step(ctx, player, relearn, now)
+      end
       step_skill_hint(ctx, player, now)
     end
   end
@@ -938,16 +1044,25 @@ function Tutorial.on_intent(ctx, player, kind, now)
     end
     player._skillHint = nil
     local relearnActive = TutorialState.is_finished(state)
-    player._tutorialRelearn = relearnActive and { active = true, step = TutorialState.STEP.COMBAT } or nil
+    local startStep = state and state.step or TutorialState.STEP.COMBAT
+    if startStep == TutorialState.STEP.DONE then
+      startStep = TutorialState.STEP.COMBAT
+    elseif TutorialState.step_index(startStep) > TutorialState.STEP_INDEX[TutorialState.STEP.COMBAT] then
+      startStep = TutorialState.STEP.MOVE
+    end
+    player._tutorialRelearn = relearnActive and { active = true, step = startStep } or nil
+    player._tutorialLastX = nil
+    player._tutorialLastZ = nil
+    player._tutorialMoveDist = 0.0
     Tutorial.notify(ctx, player, now, {
       event = "relearn_hint",
       hintOnly = true,
       active = relearnActive,
-      canSkip = false,
-      step = relearnActive and TutorialState.STEP.COMBAT or (state and state.step),
+      canSkip = relearnActive,
+      step = relearnActive and startStep or (state and state.step),
       protectionRemain = 0.0,
-      hint = TutorialState.hint_for(TutorialState.STEP.COMBAT),
-      feedback = "重学提示：用旋转的刀击中对手即可练手！",
+      hint = TutorialState.hint_for(relearnActive and startStep or TutorialState.STEP.COMBAT),
+      feedback = "重学提示已开启，可随时点跳过关闭。",
       feedbackUntil = now + 2.4,
     })
     return {
@@ -961,6 +1076,21 @@ function Tutorial.on_intent(ctx, player, kind, now)
   end
   if kind == Config.INTENT_KIND.SKIP_TUTORIAL then
     local state = player.tutorial
+    local relearn = player and player._tutorialRelearn or nil
+    if relearn and relearn.active then
+      player._tutorialRelearn = nil
+      Tutorial.notify(ctx, player, now, {
+        event = "relearn_closed",
+        hintOnly = true,
+        active = false,
+        canSkip = false,
+        step = state and state.step or TutorialState.STEP.DONE,
+        protectionRemain = 0.0,
+        feedback = "已关闭重学提示",
+        feedbackUntil = now + 1.6,
+      })
+      return { handled = true, ok = true, hintOnly = true, reason = "relearn_closed" }
+    end
     if not TutorialState.is_active(state) then
       return { handled = true, ok = false, reason = "not_active" }
     end
@@ -970,8 +1100,12 @@ function Tutorial.on_intent(ctx, player, kind, now)
     remove_owned_targets(ctx, player)
     mark_tutorial_dirty(ctx, player)
     if player.state == Config.PLAYER_STATE.ALIVE then
-      local normal = Config.spawn_protected_duration(player)
-      player.protectedEnd = now + normal
+      local bornAt = player.lifeStartedAt or now
+      local normalEnd = bornAt + Config.spawn_protected_duration(player)
+      local currentEnd = player.protectedEnd or 0.0
+      if currentEnd > normalEnd then
+        player.protectedEnd = math.max(0.0, normalEnd)
+      end
       SyncBroadcast.sync_player(ctx, player, now)
       SyncBroadcast.send_hud(ctx, player, now)
     end
@@ -1002,6 +1136,16 @@ function Tutorial.notify(ctx, player, now, extra)
   opts.target = build_target_payload(ctx, player)
   if opts.skillHint == nil then
     opts.skillHint = player._skillHint
+  end
+  local relearn = player._tutorialRelearn
+  if relearn and relearn.active then
+    opts.hintOnly = true
+    opts.active = true
+    opts.canSkip = true
+    opts.step = relearn.step
+    opts.protectionRemain = 0.0
+    opts.hint = TutorialState.hint_for(relearn.step)
+    opts.target = nil
   end
   sendUi(player.userId, Protocol.build_tutorial_payload(player.tutorial, now, opts))
 end

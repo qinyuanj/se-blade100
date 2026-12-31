@@ -152,7 +152,6 @@ function Economy:mark_dirty(player)
     return
   end
   player.permDirty = true
-  self.pendingDirty[player.userId] = Economy.build_perm_record(player)
 end
 
 local PERM_STAT_KEYS = { "lv", "cnt", "spd", "len", "move", "hp" }
@@ -225,9 +224,7 @@ local function flush_record(self, storage, userId, record, player)
     end
     return true, nil
   end
-  if self.pendingDirty[userId] == nil or not player then
-    self.pendingDirty[userId] = record
-  end
+  self.pendingDirty[userId] = record
   if player then
     player.permDirty = true
   end
@@ -354,6 +351,7 @@ local function recompute_live_perm_stat(player, permKey, deltaSteps, now)
   local oldMaxHp = player.stats and player.stats.maxHealth or Config.BASE_MAX_HEALTH
   local oldOmega = player.stats and player.stats.bladeSpeedRad or 0.0
   player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName, isSpeedBoosted)
+  Stats.sync_effective_blade_length(player, now)
 
   if permKey == "hp" then
     local dHp = player.stats.maxHealth - oldMaxHp

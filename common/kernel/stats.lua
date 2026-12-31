@@ -239,7 +239,8 @@ local function is_upgrade_capped(player, upgradeType)
   elseif upgradeType == ut.BLADE_SPEED then
     return player.stats.bladeSpeedDeg >= Config.MAX_BLADE_SPEED_DEG
   elseif upgradeType == ut.BLADE_LENGTH then
-    return player.stats.bladeLength >= Config.MAX_BLADE_LENGTH
+    local baseLength = player.stats.baseBladeLength or player.stats.bladeLength
+    return baseLength >= Config.MAX_BLADE_LENGTH
   elseif upgradeType == ut.WALK_SPEED then
     return ((perm.move or 0) + (run.move or 0)) >= Config.MAX_MOVE_STEPS
   elseif upgradeType == ut.MAX_HEALTH then
@@ -283,6 +284,9 @@ function Stats.apply_invulnerable_state(player, duration, now, opts)
   local purifiedStun = ((player.stunEnd or 0.0) - TIME_EPS) > tNow
   local purifiedSlow = ((player.slowEnd or 0.0) - TIME_EPS) > tNow
   player.protectedEnd = 0.0
+  if player.tutorial then
+    player.tutorial.protectionRemain = 0.0
+  end
   player.stunEnd = 0.0
   player.slowEnd = 0.0
   if cfg.recomputeStats ~= false then
@@ -304,6 +308,7 @@ function Stats.apply_speed_boost_state(player, now, duration)
   local isSlowed = ((player.slowEnd or 0.0) - TIME_EPS) > tNow
   local isSpeedBoosted = ((player.speedBoostEnd or 0.0) - TIME_EPS) > tNow
   player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName, isSpeedBoosted)
+  Stats.sync_effective_blade_length(player, tNow)
   return {
     speedBoostEnd = player.speedBoostEnd,
     duration = dur,
