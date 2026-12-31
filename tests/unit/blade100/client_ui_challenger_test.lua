@@ -926,22 +926,34 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.are.equal("初始：Lv.20 210/210", cards[Config.GOODS_ID.PERM_LV].totalLabel.Text)
     assert.are.equal("阵亡前：Lv.4 50/210", cards[Config.GOODS_ID.PERM_LV].preDeathLabel.Text)
     assert.are.equal("已购满", cards[Config.GOODS_ID.PERM_LV].buyLabel.Text)
-    assert.are.equal("60 金豆购买", cards[Config.GOODS_ID.PERM_CNT].buyLabel.Text)
-    assert.are.equal("保级复活（100金豆）", shop.nodes.keepTitleLabel.Text)
-    assert.are.equal("立即复活（20乐园币）", shop.nodes.coinTitleLabel.Text)
+    assert.are.equal("购买", cards[Config.GOODS_ID.PERM_CNT].buyLabel.Text)
+    assert.is_true(cards[Config.GOODS_ID.PERM_CNT].priceLabel.Visible)
+    assert.are.equal("60", cards[Config.GOODS_ID.PERM_CNT].priceLabel.Text)
+    assert.are.equal(UiStyle.STYLE.ASSET_GOLD_BEAN, cards[Config.GOODS_ID.PERM_CNT].priceIcon.Image)
+    assert.is_false(cards[Config.GOODS_ID.PERM_LV].priceIcon.Visible)
+    assert.are.equal("保级复活", shop.nodes.keepTitleLabel.Text)
+    assert.are.equal("立即复活", shop.nodes.coinTitleLabel.Text)
+    assert.are.equal("100", shop.nodes.keepPriceLabel.Text)
+    assert.are.equal("20", shop.nodes.coinPriceLabel.Text)
+    assert.are.equal(UiStyle.STYLE.ASSET_GALLERY_COIN, shop.nodes.coinIcon.Image)
+    assert.are.equal(UiStyle.STYLE.ASSET_GOLD_BEAN, shop.nodes.keepIcon.Image)
   end)
 
-  it("Bootstrap 复活商城价格查询失败后进入 10 次退避冷却避免每帧重复 pcall，冷却结束后恢复读取并命中缓存", function()
+  it("Bootstrap 复活商城价格查询失败后进入 10 次退避冷却，恢复读取后支持报价切换即时更新", function()
     local targetGoodsId = Config.GOODS_ID.PERM_LV
     local targetInfoCalls = 0
     local goodsCalls = 0
     local ready = false
+    local useGallery = false
     local CurrencyType = RelayoutEnv.CURRENCY_TYPE
     local cs = {
       GetGoodsInfo = function(_, id)
         if id == targetGoodsId then
           targetInfoCalls = targetInfoCalls + 1
           if ready then
+            if useGallery then
+              return { Price = { [CurrencyType.GALLERY] = 7 } }
+            end
             return { Price = { [CurrencyType.GOLD] = 5 } }
           end
           return nil
@@ -997,12 +1009,17 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
 
       ready = true
       push_respawn_update()
-      assert.are.equal("5 金豆购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
+      assert.are.equal("购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
+      assert.is_true(fx.byName["label_priceAmount_" .. targetGoodsId].Visible)
+      assert.are.equal("5", fx.byName["label_priceAmount_" .. targetGoodsId].Text)
+      assert.are.equal(UiStyle.STYLE.ASSET_GOLD_BEAN, fx.byName["img_priceIcon_" .. targetGoodsId].Image)
       assert.are.equal(2, targetInfoCalls)
 
+      useGallery = true
       push_respawn_update()
-      assert.are.equal("5 金豆购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
-      assert.are.equal(2, targetInfoCalls)
+      assert.are.equal("7", fx.byName["label_priceAmount_" .. targetGoodsId].Text)
+      assert.are.equal(UiStyle.STYLE.ASSET_GALLERY_COIN, fx.byName["img_priceIcon_" .. targetGoodsId].Image)
+      assert.are.equal(3, targetInfoCalls)
     end)
 
     ClientInit.Destroy()
@@ -1045,12 +1062,16 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
         preDeathStats = Protocol.normalize_pre_death_stats(nil, zeroPerm, nil),
       })
 
-      assert.are.equal("立即复活（100金豆）", fx.byName.label_coinCardTitle.Text)
-      assert.are.equal("保级复活（5乐园币）", fx.byName.label_keepCardTitle.Text)
-      assert.are.equal(UiStyle.STYLE.ASSET_GOLD_BEAN, fx.byName.img_coinGalleryIcon.Image)
-      assert.are.equal(UiStyle.STYLE.ASSET_GALLERY_COIN, fx.byName.img_keepBeanIcon.Image)
-      assert.is_true(fx.byName.img_coinGalleryIcon.Visible)
-      assert.is_true(fx.byName.img_keepBeanIcon.Visible)
+      local coinIconName = "img_priceIcon_" .. Config.GOODS_ID.COIN_RESPAWN
+      local keepIconName = "img_priceIcon_" .. Config.GOODS_ID.KEEP_RESPAWN
+      assert.are.equal("立即复活", fx.byName.label_coinCardTitle.Text)
+      assert.are.equal("保级复活", fx.byName.label_keepCardTitle.Text)
+      assert.are.equal(UiStyle.STYLE.ASSET_GOLD_BEAN, fx.byName[coinIconName].Image)
+      assert.are.equal(UiStyle.STYLE.ASSET_GALLERY_COIN, fx.byName[keepIconName].Image)
+      assert.is_true(fx.byName[coinIconName].Visible)
+      assert.is_true(fx.byName[keepIconName].Visible)
+      assert.are.equal("100", fx.byName["label_priceAmount_" .. Config.GOODS_ID.COIN_RESPAWN].Text)
+      assert.are.equal("5", fx.byName["label_priceAmount_" .. Config.GOODS_ID.KEEP_RESPAWN].Text)
     end)
 
     ClientInit.Destroy()

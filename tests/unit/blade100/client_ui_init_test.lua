@@ -629,6 +629,9 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.are.equal(0, #fx.purchasePanels)
 
     cs.ShowGoodsDetailPanel = nil
+    fx.frameSignal:Fire()
+    fx.set_time(61.0)
+    fx.frameSignal:Fire()
     keepBtn.OnClicked:Fire()
     assert.are.equal(1, #fx.purchasePanels)
     assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, fx.purchasePanels[1].goodsId)
