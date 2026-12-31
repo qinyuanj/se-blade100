@@ -306,16 +306,11 @@ end
 local QUOTE_MISS_BACKOFF_CALLS = 10
 
 function PlatformHost.make_goods_quote_fn(e)
-  local cache = {}
   local missBackoff = {}
   local currencyType = e and e.Enums and e.Enums.CurrencyType
   return function(goodsId)
     if goodsId == nil or goodsId == "" or type(currencyType) ~= "table" then
       return nil
-    end
-    local cached = cache[goodsId]
-    if cached ~= nil then
-      return cached
     end
     local remain = missBackoff[goodsId]
     if remain ~= nil and remain > 0 then
@@ -345,7 +340,6 @@ function PlatformHost.make_goods_quote_fn(e)
       end
     end
     if quote ~= nil then
-      cache[goodsId] = quote
       missBackoff[goodsId] = nil
     else
       missBackoff[goodsId] = QUOTE_MISS_BACKOFF_CALLS
