@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>百人转刀大比拼 · 界面预览</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#08192e;color:#f4fcff;font:700 16px "Microsoft YaHei",sans-serif;display:grid;place-items:center;min-height:100vh}
+main{width:min(98vw,calc((100vh - 106px)*16/9),1700px);min-width:min(98vw,600px)}
+nav,footer,.row{display:flex;align-items:center;gap:10px}
+nav{height:56px}
+nav strong{margin-right:auto}
+button{font:inherit;cursor:pointer;border:0;border-radius:12px;color:inherit;background:#214166;padding:8px 16px}
+button.active{color:#102a46;background:#85ebff}
+footer{font-size:13px;height:44px;color:#b0c8df;justify-content:space-between;font-weight:400}
+#stage{position:relative;overflow:hidden;isolation:isolate;aspect-ratio:16/9;container-type:inline-size;border-radius:18px;background:linear-gradient(150deg,#93e9ed,#5bc8ef 65%,#50aedf)}
+#stage *{user-select:none}
+#stage [hidden]{display:none}
+.screen{position:absolute;inset:0;font-size:1.3cqw;text-shadow:0 .12em .06em #123455;line-height:1.35}
+.floor{position:absolute;inset:-50%;background-image:linear-gradient(#faffff40 2px,transparent 2px),linear-gradient(90deg,#faffff40 2px,transparent 2px);background-size:9cqw 9cqw;transform:scaleY(.63) rotate(35deg);opacity:.76}
+.snow{position:absolute;inset:0;background:radial-gradient(ellipse at 40% 55%,transparent 28%,#0666ae52);box-shadow:inset 0 0 5cqw #17639a69}
+.ridge{position:absolute;width:39%;height:29%;background:linear-gradient(135deg,#fff,#c7f7ff);border-radius:12%;box-shadow:0 1cqw #a3ecff,0 2.7cqw #61bada,0 3cqw #398bbb,0 4cqw 1.5cqw #1368aa55;transform:rotate(-21deg);top:-16%;left:35%}
+.ridge.b{top:65%;left:-28%;transform:rotate(30deg)}
+.ridge.c{top:45%;left:90%;transform:rotate(35deg)}
+.block{position:absolute;width:5cqw;aspect-ratio:1;background:linear-gradient(140deg,#eaffff,#70eaff 36%,#23a6f5 77%,#beffff);border:.25cqw solid #d5ffff;box-shadow:inset .4cqw .4cqw #fff8,inset -.4cqw -.4cqw #2072ce77,0 .6cqw #3d8cda,.3cqw 1cqw 1cqw #0c609d60;border-radius:21%;transform:rotate(-9deg);display:grid;place-items:center}
+.block:before{content:"";position:absolute;inset:5%;background:linear-gradient(125deg,transparent 28%,#fff8 29% 39%,transparent 40% 46%,#fff6 47% 51%,transparent 52%)}
+.panel,.circle{border:.2cqw solid #a3f5ff;background:linear-gradient(#224e79f5,#102b50f5);border-radius:1.2cqw;box-shadow:0 .35cqw #123455,0 .6cqw 1cqw #0b375942,inset 0 .25cqw #6ce6ff33}
+.system{position:absolute;left:1.9%;top:6%;display:grid;gap:1.05cqw}
+.system.right{left:auto;right:2%}
+.system i,.joy,.joy:before{background:#13426854;border:.15cqw solid #ffffff9c;border-radius:50%;display:grid;place-items:center;width:3.5cqw;height:3.5cqw;font:700 1.85cqw "Segoe UI Symbol"}
+.joy{position:absolute;left:5%;bottom:6%;width:12cqw;height:12cqw;background:#164e7040;border:.3cqw solid #f9ffff85}
+.joy:before{content:"";width:5cqw;height:5cqw;background:linear-gradient(#fff9,#a4edff77);box-shadow:0 .3cqw .9cqw #35658677}
+.ranking{position:absolute;top:4%;left:9%;width:16%;padding:.6cqw 1cqw;font-size:1.13cqw}
+.ranking .row{justify-content:space-between;padding:.18cqw 0}
+.ranking .row:last-child{border-top:1px solid #8ddfff88;padding-top:.5cqw;margin-top:.25cqw;color:#ffdc6b}
+.ranking b{width:1.6cqw;text-align:center;background:#ed9027;color:#fff;border-radius:.4cqw}
+.ranking span{flex:1}
+.attr{position:absolute;right:10%;top:4%;padding:.65cqw 1.35cqw}
+.hero{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:6cqw;aspect-ratio:.97;border-radius:50% 50% 47% 47%;background:radial-gradient(circle at 32% 27%,#ffffbb,#ffcc44 60%,#f28a25 84%);box-shadow:0 .7cqw .5cqw #10598666,inset .15cqw .2cqw #fff7;z-index:1}
+.hero:before{content:"• ᴗ •";color:#472c30;text-align:center;position:absolute;width:100%;top:35%;font-size:1.65cqw;text-shadow:none;white-space:pre}
+.hero:after{content:"";position:absolute;inset:71% -2% 11%;background:#ff583b;border-radius:50%;box-shadow:0 .25cqw #c93d29}
+.orbit{position:absolute;width:25cqw;height:25cqw;left:50%;top:50%;transform:translate(-50%,-50%) scaleY(.72);border:.22cqw solid #fff6bcab;border-radius:50%;box-shadow:inset 0 0 1.8cqw #fff09e7a,0 0 1cqw #ffb3305e}
+.blade{position:absolute;top:50%;left:50%;height:1.7cqw;width:6.3cqw;transform-origin:0 50%;transform:translateY(-50%) rotate(var(--deg)) translateX(5.7cqw);background:linear-gradient(#fff 35%,#a1deff 52%,#478cc3);clip-path:polygon(0 35%,21% 35%,21% 0,30% 0,30% 17%,78% 17%,100% 50%,78% 85%,30% 85%,30% 100%,21% 100%,21% 65%,0 65%)}
+.blade:after{content:"";position:absolute;inset:0 70% 0 0;background:#f49b1d}
+.enemy{left:72%;top:32%;scale:.8;background:radial-gradient(circle at 35% 25%,#c1fbff,#438ae2)}
+.enemy small{position:absolute;bottom:110%;width:150%;left:-25%;text-align:center;font-size:1.4cqw}
+.enemy small:after{content:"";display:block;border:.2cqw solid #1b3452;border-radius:.5cqw;height:.6cqw;background:linear-gradient(90deg,#ff495c 36%,#142d52 36%)}
+.life{position:absolute;bottom:3%;left:34%;width:32%;text-align:center}
+.meter{position:relative;border-radius:2cqw;padding:.38cqw;background:#112943;border:.2cqw solid white;box-shadow:0 .32cqw #123455}
+.meter:before{content:"♥";position:absolute;top:-.85cqw;left:-1.6cqw;font-size:4.2cqw;line-height:1.2;color:#ff495c;-webkit-text-stroke:.16cqw #fff;z-index:2}
+.health{display:block;line-height:2.55cqw;border-radius:2cqw;font-size:1.8cqw;background:linear-gradient(#ffffff88,transparent 48%,#00653640),linear-gradient(90deg,#51e884 var(--hp),#20486b var(--hp));text-shadow:0 .12cqw .16cqw #003e4d,0 0 .4cqw #003e4d}
+.counts{display:inline-flex;gap:1.5cqw;margin-top:.7cqw;border-radius:1cqw;padding:.34cqw 1.5cqw;background:#12375ac9}
+.controls{position:absolute;right:6.6%;bottom:4.3%;display:grid;grid-template-columns:auto auto;gap:1.3cqw 1.8cqw;align-items:center;justify-items:center}
+.circle{height:7.7cqw;width:7.7cqw;border-radius:50%;text-align:center;padding-top:.45cqw;background:radial-gradient(at 50% 15%,#7cecff,#1471db 68%,#104698);box-shadow:0 .4cqw #184273,0 0 0 .3cqw #20426c,inset 0 .25cqw #fff8}
+.circle i{display:block;font-size:3.45cqw;line-height:1.24;font-style:normal}
+.circle.attack{background:radial-gradient(at 50% 15%,#ffe78e,#ff913d 60%,#ee4518);border-color:#fff093}
+.circle.minor{width:6.3cqw;height:6.3cqw;background:#123b6099;font-size:1cqw}
+.circle.minor i{font-size:2.65cqw}
+#stage[data-page="learn"] .hero{left:42%;top:60%}
+#stage[data-page="learn"] .orbit{left:42%;top:60%;width:20cqw;height:20cqw}
+#stage[data-page="learn"] .blade{transform:translateY(-50%) rotate(var(--deg)) translateX(3.6cqw)}
+#stage[data-page="learn"] .joy:before{transform:translate(1.9cqw,-1.8cqw)}
+#stage[data-page="learn"] .circle:not(.minor){filter:grayscale(.9);opacity:.75}
+.target{left:56%;top:40%;width:7cqw;outline:.4cqw solid #ffdf63;box-shadow:0 0 2.5cqw #ffeb63,0 .6cqw #3587c5;font-size:3cqw}
+.hint{position:absolute;top:20%;left:59.5%;transform:translateX(-50%);padding:.85cqw 1.6cqw;font-size:1.7cqw;white-space:nowrap}
+.hint:after{content:"▼";position:absolute;top:119%;color:#ffd34e;left:45%;font-size:3cqw;text-shadow:0 .24cqw #c87413}
+.protect{position:absolute;left:9%;top:4%;padding:.7cqw 1.4cqw}
+.veil{position:absolute;inset:0;background:#0824439c;backdrop-filter:blur(5px);display:grid;place-items:center;z-index:3}
+.shop{width:81%;height:86%;padding:1.6cqw;display:grid;grid-template-columns:32% auto;gap:1.6cqw;background:linear-gradient(140deg,#22618a,#173b65 47%,#0c294b);border-radius:2cqw;box-shadow:inset 0 .4cqw #79ebff66,0 .55cqw #0b2545,0 1cqw 4cqw #052a54aa}
+.revive,.goods{display:flex;flex-direction:column;gap:1cqw;text-align:center}
+.revive{padding:1.4cqw;background:#0d274caa;border-radius:1.25cqw}
+h2{margin:0;font-size:2.15cqw;letter-spacing:.08em}
+.stats{display:flex;justify-content:space-evenly;padding:2cqw 0;color:#c0e7ff;font-size:1.2cqw}
+.stats strong{display:block;color:#fff;font-size:3.1cqw}
+.timer{padding:1.4cqw 0;font-size:1.4cqw;border-top:1px solid #8ddfff55}
+.timer b{font-size:2.55cqw;color:#ffe269}
+.price,.buy{display:flex;align-items:center;justify-content:center;gap:.6cqw;font-size:1.6cqw;font-weight:900}
+.buy{padding:1cqw .4cqw;border-radius:1.1cqw;background:linear-gradient(#74dffd,#147ce4);box-shadow:inset 0 .25cqw #ffffff75,0 .35cqw #0b50a3;gap:1.2cqw}
+.buy.keep{margin-top:.5cqw;background:linear-gradient(#ffc75a,#f1811d);box-shadow:inset 0 .25cqw #ffe291,0 .35cqw #ad5020}
+.bean{width:1.8cqw;height:2cqw;display:inline-block;background:radial-gradient(ellipse at 34% 23%,#fff9bb 10%,#ffe447 23%,#ffaf10 64%,#dc7300 80%);border-radius:60% 45% 60% 42%;border:.11cqw solid #fff18a;box-shadow:.12cqw .14cqw #924300;transform:rotate(18deg)}
+.goods{padding:.8cqw 0}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:1fr 1fr;gap:.95cqw;flex:1}
+.card,.charm{display:flex;align-items:center;justify-content:space-evenly;border:.15cqw solid #62b5e0;border-radius:1.05cqw;background:linear-gradient(#3275a1,#194985);padding:.55cqw}
+.card{flex-direction:column}
+.icon{font-size:3.4cqw;line-height:1.28}
+.card small,.charm small,.revive small{color:#c0e7ff;font-size:1cqw}
+.cards .price,.charm .price{margin-top:.25cqw;background:#102f56;border-radius:2cqw;width:76%;padding:.22cqw;color:#ffe980}
+.charm .price{width:22%;margin:0}
+.charm .icon{font-size:2.2cqw}
+@media(max-width:760px){nav strong{display:none}nav{justify-content:center}footer{font-size:11px}button{font-size:13px;padding:7px 10px}}
+@media print{nav,footer{display:none}main{width:100vw}}
+</style>
+<main>
+<nav><strong>百人转刀大比拼</strong><button data-select="fight">战斗 HUD</button><button data-select="learn">新手教学</button><button data-select="shop">复活商城</button></nav>
+<div id="stage">
+<div class="floor"></div><div class="snow"></div><div class="ridge"></div><div class="ridge b"></div><div class="ridge c"></div>
+<div class="screen">
+<div class="block" style="left:21%;top:53%"></div><div class="block" style="left:76%;top:16%"></div><div class="block" style="left:32%;top:24%"></div>
+<div class="system"><i>↩</i><i>📷</i><i>🛒</i></div><div class="system right"><i>⚑</i><i>♫</i><i>🎙</i><i>💬</i><i>☺</i></div>
+<div class="hero"></div><div class="orbit"></div>
+<div data-only="fight">
+<div class="hero enemy"><small>冰糖</small></div>
+<div class="ranking panel"><div class="row"><b>1</b><span>雪糕</span>18</div><div class="row"><b>2</b><span>泡泡</span>15</div><div class="row"><b>3</b><span>小橘</span>12</div><div class="row">我的排名<strong>3</strong></div></div>
+<div class="attr panel">属性 ▾</div>
+</div>
+<div data-only="learn">
+<div class="block target">🗡️</div><div class="panel hint">让旋转的刀碰到冰块！</div>
+<div class="protect panel">🛡 新手保护　16 秒</div><div class="attr panel">跳过</div>
+</div>
+<div class="joy"></div>
+<div class="life"><div class="meter"><span class="health"></span></div><div class="counts"></div></div>
+<div class="controls"><div class="circle"><i>🛡️</i>防御</div><div class="circle attack"><i>⚔️</i>扩张</div><div class="circle minor"><i>🧪</i>道具</div><div class="circle minor"><i>➜</i>跳跃</div></div>
+<div class="veil" data-only="shop">
+<div class="shop panel">
+<div class="revive"><h2>本局战绩</h2><div class="stats"><div><strong>12</strong>本局击杀</div><div><strong>5</strong>阵亡前连杀</div></div>
+<div class="timer"><b>8</b> 秒后免费复活</div>
+<div class="buy">立即复活 <span class="price"><i class="bean"></i>2</span></div>
+<div class="buy keep">保级复活 <span class="price"><i class="bean"></i>8</span></div><small>保留局内成长和道具</small></div>
+<div class="goods"><h2>永久强化</h2><div class="cards"></div><div class="charm"><span class="icon">⏱️</span>减时卡 <small>复活等待缩短 5 秒</small><span class="price"><i class="bean"></i>10</span></div></div>
+</div></div>
+</div>
+</div>
+<footer><span>布局预览 · 画面内数值及货币图标为示例</span><span>点击顶部标签切换画面</span></footer>
+</main>
+<script>
+const stage=document.querySelector('#stage')
+const cards=document.querySelector('.cards')
+const items=[['🗡️','刀具等级','Lv.2 → Lv.3'],['⚔️','刀数上限','4 → 5'],['📏','刀长','3 → 3.5 米'],['🌀','转速','90 → 105°/秒'],['🪽','移速','提升 1 档'],['❤️','生命上限','提升 1 档']]
+for(const [icon,name,delta] of items){
+  const card=document.createElement('div')
+  card.className='card'
+  card.innerHTML='<span class="icon">'+icon+'</span><strong>'+name+'</strong><small>'+delta+'</small><span class="price"><i class="bean"></i>10</span>'
+  cards.append(card)
+}
+function display(page){
+  stage.dataset.page=page
+  for (const panel of document.querySelectorAll('[data-only]')) panel.hidden=panel.dataset.only!==page
+  for (const button of document.querySelectorAll('[data-select]')) button.classList.toggle('active',button.dataset.select===page)
+  const learning=page==='learn'
+  const health=document.querySelector('.health')
+  health.textContent=learning?'100/100':'80/100'
+  health.style.setProperty('--hp',learning?'100%':'80%')
+  document.querySelector('.counts').textContent=learning?'⚔ 2/2　　☠ 0':'⚔ 7/10　　☠ 12'
+  const orbit=document.querySelector('.orbit')
+  orbit.replaceChildren()
+  const count=learning?2:7
+  for(let i=0;i<count;i++){
+    const blade=document.createElement('i')
+    blade.className='blade'
+    blade.style.setProperty('--deg',i*360/count-12+'deg')
+    orbit.append(blade)
+  }
+}
+for(const button of document.querySelectorAll('[data-select]')) button.onclick=()=>display(button.dataset.select)
+display(['shop','learn'].includes(location.hash.slice(1))?location.hash.slice(1):'fight')
+</script>
+</html>
