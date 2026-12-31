@@ -654,9 +654,13 @@ local function compute_respawn_metrics(layout)
   local cancelPadR = math.min(8 * scale, pInW * 0.025)
   local pauseInnerGap = math.min(6 * scale, pInW * 0.02)
   local lockSize = math.max(4, math.min(math.floor(24 * scale), math.max(4, pInH - 2), math.floor(pInW * 0.1)))
-  local cancelW = math.max(20, math.min(math.floor(180 * scale), math.floor(pInW * 0.42)))
-  cancelW = math.min(cancelW, math.max(8, pInW - lockSize - lockPadL - cancelPadR - 2 * pauseInnerGap - 4))
   local cancelH = math.max(4, math.min(pInH - 2, math.max(18, math.floor(30 * scale))))
+  local pauseTitleH = math.max(4, pInH - 2)
+  local fsPause = fit_font(fsBadge, math.min(pauseTitleH, cancelH))
+  local cancelLabelW = EuiPrimitives.estimate_text_width("取消", fsPause)
+  local cancelW = math.max(24, math.ceil(cancelLabelW + math.max(10, 16 * scale)))
+  cancelW = math.min(cancelW, math.max(24, math.floor(pInW * 0.3)))
+  cancelW = math.min(cancelW, math.max(8, pInW - lockSize - lockPadL - cancelPadR - 2 * pauseInnerGap - 4))
   local pauseTxtLeft = lockPadL + lockSize + pauseInnerGap
   local pauseTxtRight = pInW - cancelPadR - cancelW - pauseInnerGap
   local pauseTxtW = math.max(4, pauseTxtRight - pauseTxtLeft)
@@ -685,9 +689,6 @@ local function compute_respawn_metrics(layout)
   local rightLossCardW = math.max(4, rightLossW - 2 * rightLossInset)
   local rightLossCardH = math.max(4, rbottomRowH - 2 * rightLossInset)
   local rightLoss = compute_loss_metrics(rightLossCardW, rightLossCardH, scale)
-
-  local pauseTitleH = math.max(4, pInH - 2)
-  local fsPause = fit_font(fsBadge, math.min(pauseTitleH, cancelH))
 
   return {
     scale = scale,
@@ -777,6 +778,15 @@ end
 local apply_cta_price_row
 local apply_card_price_row
 
+local function fit_pause_label_font(m, label)
+  return fit_text_font(m.fsPause, m.pauseTxtW, (label and label.Text) or "", 8)
+end
+
+local function fit_cancel_pause_font(m, handle)
+  local label = handle and handle.label
+  return fit_text_font(m.fsPause, m.cancelW - 4, (label and label.Text) or "", 8)
+end
+
 local function apply_left_layout(nodes, m, api, layoutCache)
   local lp = m.leftPanel
   set_rect(layoutCache, "leftPanel", nodes.leftPanel, lp.x, lp.y, lp.w, lp.h, api)
@@ -797,8 +807,8 @@ local function apply_left_layout(nodes, m, api, layoutCache)
   set_rect(layoutCache, "pauseBanner", nodes.pauseBanner, m.leftW * 0.5, m.pauseY, m.pauseW, m.pauseH, api)
   set_rect(layoutCache, "pauseInner", nodes.pauseInner, m.pauseW * 0.5, m.pauseH * 0.5, m.pInW, m.pInH, api)
   set_rect(layoutCache, "pauseLockIcon", nodes.pauseLockIcon, m.lockX, m.pInH * 0.5, m.lockSize, m.lockSize, api)
-  relayout_label(layoutCache, "pauseLockLabel", nodes.pauseLockLabel, m.pauseTxtX, m.pInH * 0.5, m.pauseTxtW, math.max(4, m.pInH - 2), m.fsPause, api)
-  relayout_color_btn(layoutCache, "cancelPauseHandle", nodes.cancelPauseHandle, m.cancelX, m.pInH * 0.5, m.cancelW, m.cancelH, m.fsPause, api)
+  relayout_label(layoutCache, "pauseLockLabel", nodes.pauseLockLabel, m.pauseTxtX, m.pInH * 0.5, m.pauseTxtW, math.max(4, m.pInH - 2), fit_pause_label_font(m, nodes.pauseLockLabel), api)
+  relayout_color_btn(layoutCache, "cancelPauseHandle", nodes.cancelPauseHandle, m.cancelX, m.pInH * 0.5, m.cancelW, m.cancelH, fit_cancel_pause_font(m, nodes.cancelPauseHandle), api)
 
   relayout_color_btn(layoutCache, "coinHandle", nodes.coinHandle, m.leftW * 0.5, m.coinY, m.coinW, m.coinH, nil, api)
   apply_cta_price_row(layoutCache, "coinCta", nodes.coinTitleLabel, nodes.coinPrice, m.coinW, m.coinCta, nodes.autoRespawnLabel, api)
@@ -1359,7 +1369,7 @@ local function build_view(self, ctx)
   self.nodes.pauseLockLabel = UiStyle.CreateLabel(world, {
     parent       = pauseInner,
     name         = "label_pauseLockText",
-    text         = "支付中已暂停（0.0s）· 已取消请点任意处恢复",
+    text         = "支付中已暂停（0.0s）· 点任意处恢复",
     x            = m.pauseTxtX,
     y            = m.pInH * 0.5,
     w            = m.pauseTxtW,
@@ -1381,7 +1391,7 @@ local function build_view(self, ctx)
     color         = STYLE.RESPAWN_CANCEL_BG_COLOR,
     pressColor    = STYLE.RESPAWN_CANCEL_PRESS_COLOR,
     disabledColor = STYLE.RESPAWN_CTA_DISABLED_BG_COLOR,
-    text          = "取消支付恢复",
+    text          = "取消",
     textColor     = STYLE.RESPAWN_CTA_BLUE_TXT_COLOR,
     fontSize      = m.fsPause,
     onClick       = function()
@@ -2191,15 +2201,22 @@ local function refresh_countdown_widgets(self, rs)
     self._lastPauseMode = pauseMode
     local pauseText
     if pauseMode == "detail" then
-      pauseText = string.format("详情浏览已暂停（%.1fs）· 关闭详情恢复倒计时", pauseRemain)
+      pauseText = string.format("详情暂停（%.1fs）· 关闭详情恢复倒计时", pauseRemain)
     elseif pauseMode == "prompt" then
-      pauseText = string.format("支付已暂停（%.1fs）· 弹窗关闭后点面板空白或取消恢复", pauseRemain)
+      pauseText = string.format("支付已暂停（%.1fs）· 关闭弹窗或取消恢复", pauseRemain)
     else
-      pauseText = string.format("支付中已暂停（%.1fs）· 已取消请点任意处恢复", pauseRemain)
+      pauseText = string.format("支付中已暂停（%.1fs）· 点任意处恢复", pauseRemain)
     end
     set_dirty(cache, "pauseText", pauseText, nodes.pauseLockLabel, "Text")
   end
   if isPaused then
+    local m = self._metrics
+    if m then
+      EuiPrimitives.set_font_size(self._layoutCache, "pauseLockLabel_fs", nodes.pauseLockLabel, fit_pause_label_font(m, nodes.pauseLockLabel))
+      if nodes.cancelPauseHandle and nodes.cancelPauseHandle.label then
+        EuiPrimitives.set_font_size(self._layoutCache, "cancelPauseHandle_lbl_fs", nodes.cancelPauseHandle.label, fit_cancel_pause_font(m, nodes.cancelPauseHandle))
+      end
+    end
     set_dirty_disabled(cache, "cancelDisabled", false, nodes.cancelPauseHandle)
   end
 end

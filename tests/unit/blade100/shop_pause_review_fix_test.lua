@@ -162,6 +162,73 @@ describe("issue 236 评审修复：详情暂停闭环与商城热路径", functi
     assert.is_false(h.client.views.respawn:IsDetailOpen())
   end)
 
+  it("暂停横幅文案在各画幅下自适应宽度不超出标签框且不与按钮重叠", function()
+    local EuiPrimitives = require("client.ui_kit.eui_primitives")
+    local compute_screen_rect = RelayoutEnv.compute_screen_rect
+    local overlap_area = RelayoutEnv.overlap_area
+    local dims = {
+      { 1920, 1080, "16:9" },
+      { 1920, 1200, "16:10" },
+      { 1920, 1440, "4:3" },
+      { 1920, 928, "19:9" },
+      { 1920, 864, "20:9" },
+      { 1024, 640, "free-1024x640" },
+      { 1024, 576, "free-1024x576" },
+    }
+    local modes = {
+      {
+        tag = "detail",
+        text = "关闭详情恢复",
+        enter = function(h)
+          h.click_card(GOODS_ID.PERM_CNT)
+        end,
+      },
+      {
+        tag = "prompt",
+        text = "关闭弹窗或取消恢复",
+        enter = function(h)
+          h.click_card(GOODS_ID.PERM_CNT)
+          h.click_confirm()
+        end,
+      },
+      {
+        tag = "pay",
+        text = "点任意处恢复",
+        enter = function(h)
+          h.fx.byName["btn_shop_" .. GOODS_ID.KEEP_RESPAWN].OnClicked:Fire("hero")
+          h.pump()
+        end,
+      },
+    }
+
+    for _, mode in ipairs(modes) do
+      local h = make_harness()
+      h.kill_hero()
+      mode.enter(h)
+      for _, dim in ipairs(dims) do
+        local sw, sh, tag = dim[1], dim[2], dim[3]
+        h.fx.set_device_resolution(sw, sh)
+        h.advance(0.11)
+        h.pump()
+
+        local lbl = h.fx.byName.label_pauseLockText
+        local btn = h.fx.byName.btn_cancelPause
+        assert.is_true(h.fx.byName.panel_pauseLockBanner.Visible, tag .. " " .. mode.tag .. " banner visible")
+        assert.is_true(tostring(lbl.Text):find(mode.text, 1, true) ~= nil, tag .. " " .. mode.tag .. " text=" .. tostring(lbl.Text))
+        local est = EuiPrimitives.estimate_text_width(lbl.Text or "", lbl.FontSize or 0)
+        assert.is_true((lbl.FontSize or 0) >= 9, tag .. " " .. mode.tag .. " readable font size: " .. tostring(lbl.FontSize))
+        assert.is_true(
+          est <= lbl.Size.x + 1,
+          string.format("%s %s text overflow: est=%.1f boxW=%.1f btnW=%.1f bannerW=%.1f fs=%s text=%s", tag, mode.tag, est, lbl.Size.x, btn.Size.x, h.fx.byName.panel_pauseLockBanner.Size.x, tostring(lbl.FontSize), tostring(lbl.Text))
+        )
+        local lblRect = compute_screen_rect(lbl, h.fx.rootNode)
+        local btnRect = compute_screen_rect(btn, h.fx.rootNode)
+        assert.are.equal(0, overlap_area(lblRect, btnRect), tag .. " " .. mode.tag .. " label vs cancel btn")
+      end
+      ClientInit.Destroy()
+    end
+  end)
+
   it("高7 本地倒计时轻量 tick 不重复查询报价仍更新进度与倒计时", function()
     local h = make_harness()
     h.kill_hero()
