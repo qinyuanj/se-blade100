@@ -219,7 +219,7 @@ function M.make_relayout_env(opts)
   local env = {
     Enums = {
       CoreGuiType = { RollButton = 1, RushButton = 2, LiftButton = 3, BattleButton = 4 },
-      KeyCode = { E = "E", G = "G" },
+      KeyCode = { E = "E", G = "G", Q = "Q", R = "R" },
       TextFontType = { YUANTI_BOLD = "YUANTI_BOLD", HKXZYT_W9_GB = "HKXZYT_W9_GB" },
       EUITextHorizontalAlignment = { Left = "Left", Center = "Center", Right = "Right" },
       EUITextVerticalAlignment = { Top = "Top", Center = "Center", Bottom = "Bottom" },

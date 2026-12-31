@@ -1,4 +1,5 @@
 local Config = require("common.kernel.config")
+local BladeSkillMath = require("common.kernel.blade_skill_math")
 
 local Stats = {}
 
@@ -126,11 +127,35 @@ function Stats.compute(permStats, runStats, isSlowed, isRedName, isSpeedBoosted)
     bladeSpeedDeg = bladeSpeedDeg,
     bladeSpeedRad = math.rad(bladeSpeedDeg),
     bladeLength = bladeLength,
+    baseBladeLength = bladeLength,
     walkSpeed = walkSpeed,
     moveSteps = moveSteps,
     maxHealth = maxHealth,
     bodyRadius = Config.BODY_RADIUS * (isRedName == true and Config.RED_NAME_SCALE or 1.0),
   }
+end
+
+-- 把刀阵扩张包络叠加到基础刀长上；baseBladeLength 由 Stats.compute 维护，避免加成叠加污染
+function Stats.sync_effective_blade_length(player, now)
+  if not player or not player.stats then
+    return nil
+  end
+  local stats = player.stats
+  local base = stats.baseBladeLength
+  if type(base) ~= "number" then
+    local fresh = Stats.compute(
+      player.permStats,
+      player.runStats,
+      ((player.slowEnd or 0.0) > (now or 0.0)),
+      player.isRedName == true,
+      ((player.speedBoostEnd or 0.0) > (now or 0.0))
+    )
+    base = fresh.bladeLength
+    stats.baseBladeLength = base
+  end
+  local bonus = Config.BLADE_EXPAND_BONUS_LENGTH * BladeSkillMath.expand_factor(player, now or 0.0)
+  stats.bladeLength = base + bonus
+  return stats.bladeLength, base
 end
 
 function Stats.refill_blades(player)

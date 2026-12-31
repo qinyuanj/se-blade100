@@ -206,7 +206,7 @@ function HudItemMiniboardSection:init(opts)
     parent       = parent,
     name         = "panel_miniBoard",
     image        = STYLE.ASSET_SOLID,
-    color        = STYLE.WOOD_OUTER_COLOR,
+    color        = STYLE.ICE_CYAN_BORDER_COLOR,
     stretchArea  = STYLE.SA_PANEL,
     x            = hud.miniBoardCenter.x,
     y            = hud.miniBoardCenter.y,
@@ -223,8 +223,9 @@ function HudItemMiniboardSection:init(opts)
     y            = mbH * 0.5,
     w            = mbInnerW,
     h            = mbInnerH,
-    color        = STYLE.WOOD_MID_COLOR,
-    pressColor   = STYLE.PARCHMENT_INSET_COLOR,
+    color        = STYLE.ICE_DEEP_BG_COLOR,
+    pressColor   = STYLE.ICE_DEEP_MID_COLOR,
+    pressScale   = 0.96,
     stretchArea  = STYLE.SA_PANEL,
     touchEnabled = true,
     swallowTouch = true,
@@ -256,7 +257,10 @@ function HudItemMiniboardSection:init(opts)
     w            = 168 * scale,
     h            = 26 * scale,
     fontSize     = scale_font(STYLE.FONT_MICRO, scale),
-    textColor    = STYLE.TXT_INK_COLOR,
+    textColor    = STYLE.ICE_SNOW_TEXT_COLOR,
+    outlineEnabled = true,
+    outlineColor   = STYLE.ICE_OUTLINE_COLOR,
+    outlineWidth   = 2,
     hAlign       = hAlignLeft,
     touchEnabled = false,
   }, api)
@@ -269,7 +273,10 @@ function HudItemMiniboardSection:init(opts)
     w            = 80 * scale,
     h            = 26 * scale,
     fontSize     = scale_font(STYLE.FONT_MICRO, scale),
-    textColor    = STYLE.BTN_CTA_BLUE_COLOR,
+    textColor    = STYLE.ICE_GOLD_COLOR,
+    outlineEnabled = true,
+    outlineColor   = STYLE.ICE_OUTLINE_COLOR,
+    outlineWidth   = 2,
     hAlign       = hAlignRight,
     touchEnabled = false,
   }, api)
@@ -291,20 +298,23 @@ function HudItemMiniboardSection:init(opts)
       w            = mbInnerW - 16 * scale,
       h            = 25 * scale,
       fontSize     = scale_font(STYLE.FONT_MICRO, scale),
-      textColor    = STYLE.TXT_INK_COLOR,
+      textColor    = STYLE.ICE_SNOW_TEXT_COLOR,
+      outlineEnabled = true,
+      outlineColor   = STYLE.ICE_OUTLINE_COLOR,
+      outlineWidth   = 2,
       hAlign       = hAlignLeft,
       touchEnabled = false,
     }, api)
     self.nodes[rowName] = rowLabel
     self.cache[rowName] = initText
-    self.cache[MINI_ROW_COLOR_KEYS[i]] = color_key(STYLE.TXT_INK_COLOR)
+    self.cache[MINI_ROW_COLOR_KEYS[i]] = color_key(STYLE.ICE_SNOW_TEXT_COLOR)
   end
 
   local bgMiniSelf = UiStyle.CreateImage(world, {
     parent       = btnOpenBoards,
     name         = "bg_miniSelf",
     image        = STYLE.ASSET_SOLID,
-    color        = STYLE.ROW_SELF_BG_COLOR,
+    color        = STYLE.ICE_DEEP_MID_COLOR,
     stretchArea  = STYLE.SA_PANEL,
     x            = mbInnerW * 0.5,
     y            = 18 * scale,
@@ -321,7 +331,10 @@ function HudItemMiniboardSection:init(opts)
     w            = mbInnerW - 18 * scale,
     h            = 28 * scale,
     fontSize     = scale_font(STYLE.FONT_MICRO, scale),
-    textColor    = STYLE.TXT_INK_COLOR,
+    textColor    = STYLE.ICE_SNOW_TEXT_COLOR,
+    outlineEnabled = true,
+    outlineColor   = STYLE.ICE_OUTLINE_COLOR,
+    outlineWidth   = 2,
     hAlign       = hAlignLeft,
     touchEnabled = false,
   }, api)
@@ -470,18 +483,18 @@ function HudItemMiniboardSection:update_mini_board(leaderState, boardState, loca
       local name = (row.name ~= nil and row.name ~= "") and tostring(row.name) or ("UID:" .. uidStr)
       text = str_format("#%d %s · %d杀", to_int(row.rank, i), name, to_int(row.score, 0))
       if localUidStr and uidStr == localUidStr then
-        textColor = STYLE.CAP_BADGE_COLOR
+        textColor = STYLE.ICE_GOLD_COLOR
       elseif i == 1 then
-        textColor = STYLE.LEADER_RED_COLOR
+        textColor = STYLE.ICE_ORANGE_COLOR
       end
     elseif i == 1 and type(leaderState) == "table" and leaderState.userId ~= nil then
       local uidStr = tostring(leaderState.userId)
       local name = (leaderState.name ~= nil and leaderState.name ~= "") and tostring(leaderState.name) or ("UID:" .. uidStr)
       text = str_format("#1 %s · %d杀", name, to_int(leaderState.killCount, 0))
-      textColor = STYLE.LEADER_RED_COLOR
+      textColor = STYLE.ICE_ORANGE_COLOR
     else
       text = str_format("#%d --", i)
-      textColor = STYLE.TXT_MUTED_COLOR
+      textColor = STYLE.ICE_SNOW_TEXT_COLOR
     end
     set_text(cache, rowName, nodes[rowName], text)
     set_color(cache, MINI_ROW_COLOR_KEYS[i], nodes[rowName], textColor, api, "TextColor")
@@ -491,7 +504,7 @@ function HudItemMiniboardSection:update_mini_board(leaderState, boardState, loca
   if selfRow then
     selfText = str_format("我的排名 #%d · %d杀", to_int(selfRow.rank, 0), to_int(selfRow.score, 0))
   elseif lastHudStats then
-    selfText = str_format("我的战绩: %d杀", to_int(lastHudStats.killCount, 0))
+    selfText = str_format("我的排名: 未上榜 · %d杀", to_int(lastHudStats.killCount, 0))
   else
     selfText = "我的排名: 暂无"
   end

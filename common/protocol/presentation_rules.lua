@@ -201,6 +201,12 @@ local FOLLOWED_FX_RULES_RAW = {
     requiresFlag = "speed_boost",
     purgedBy = { "dead" },
   },
+  blade_expand_trail = {
+    cueLifecycle = "while_active",
+    spokeDock = "followed_fx",
+    requiresFlag = "blade_expand",
+    purgedBy = { "dead" },
+  },
   invulnerable_shield = {
     cueLifecycle = "executed",
     spokeDock = "followed_fx",
@@ -367,6 +373,7 @@ function PresentationRules.extract_state_flags(attrs, now, out)
     f.stun = false
     f.slow = false
     f.speed_boost = false
+    f.blade_expand = false
     f.red_name = false
     f.leader = false
     f.protectedRemain = 0.0
@@ -386,6 +393,7 @@ function PresentationRules.extract_state_flags(attrs, now, out)
   local stunEnd = attrs[ATTR_STUN_END]
   local slowEnd = attrs[ATTR_SLOW_END]
   local speedEnd = attrs[ATTR_SPEED_BOOST_END]
+  local expandEnd = attrs[ATTRS.SKILL_EXPAND_END]
 
   f.known = (isAlive or isDead or rawState == Config.PLAYER_STATE.RESPAWNING)
   f.alive = isAlive
@@ -397,6 +405,7 @@ function PresentationRules.extract_state_flags(attrs, now, out)
     f.stun = false
     f.slow = false
     f.speed_boost = false
+    f.blade_expand = false
     f.red_name = false
     f.leader = false
     f.protectedRemain = 0.0
@@ -410,6 +419,7 @@ function PresentationRules.extract_state_flags(attrs, now, out)
   f.stun = (type(stunEnd) == "number" and stunEnd > tNow)
   f.slow = (type(slowEnd) == "number" and slowEnd > tNow)
   f.speed_boost = (type(speedEnd) == "number" and speedEnd > tNow)
+  f.blade_expand = (type(expandEnd) == "number" and expandEnd > tNow)
   f.red_name = (attrs[ATTR_IS_RED_NAME] == true)
   f.leader = (attrs[ATTR_IS_LEADER] == true)
   f.protectedRemain = f.protected and (protEnd - tNow) or 0.0
@@ -431,6 +441,7 @@ function PresentationRules.extract_state_flags_from_hud(hudStats, out)
     f.stun = false
     f.slow = false
     f.speed_boost = false
+    f.blade_expand = false
     f.red_name = false
     f.leader = false
     f.protectedRemain = 0.0
@@ -458,6 +469,7 @@ function PresentationRules.extract_state_flags_from_hud(hudStats, out)
     f.stun = false
     f.slow = false
     f.speed_boost = false
+    f.blade_expand = false
     f.red_name = false
     f.leader = false
     f.protectedRemain = 0.0
@@ -471,6 +483,7 @@ function PresentationRules.extract_state_flags_from_hud(hudStats, out)
   f.stun = stunRem > 0.0
   f.slow = slowRem > 0.0
   f.speed_boost = speedRem > 0.0
+  f.blade_expand = (to_nonneg_finite(hudStats.expandRemain) > 0.0)
   f.red_name = (hudStats.isRedName == true)
   f.leader = (hudStats.isLeader == true)
   f.protectedRemain = protRem
@@ -508,6 +521,8 @@ function PresentationRules.cue_target(ev)
   elseif kind == "held_item_used" then
     return ev.casterId
   elseif kind == "player_respawn" then
+    return ev.userId
+  elseif kind == "blade_skill_started" or kind == "blade_skill_ended" then
     return ev.userId
   end
 end
@@ -904,6 +919,7 @@ function PresentationRules.new_event_gate(opts)
     local stunRem = to_nonneg_finite(payload.stunRemain)
     local slowRem = to_nonneg_finite(payload.slowRemain)
     local speedRem = to_nonneg_finite(payload.speedBoostRemain)
+    local expandRem = to_nonneg_finite(payload.expandRemain)
     local invEnd = invRem > 0.0 and (sampledAt + invRem) or 0.0
     local protEnd = protRem > 0.0 and (sampledAt + protRem) or 0.0
     local hud = entry.hud
@@ -921,6 +937,7 @@ function PresentationRules.new_event_gate(opts)
     hud.stunEnd = stunRem > 0.0 and (sampledAt + stunRem) or 0.0
     hud.slowEnd = slowRem > 0.0 and (sampledAt + slowRem) or 0.0
     hud.speedBoostEnd = speedRem > 0.0 and (sampledAt + speedRem) or 0.0
+    hud.expandEnd = expandRem > 0.0 and (sampledAt + expandRem) or 0.0
     hud.isRedName = payload.isRedName == true
     hud.isLeader = payload.isLeader == true
     hud.killStreak = tonumber(payload.killStreak) or 0
@@ -1292,6 +1309,7 @@ function PresentationRules.new_event_gate(opts)
             flags.stun = hud.stunEnd > tNow
             flags.slow = hud.slowEnd > tNow
             flags.speed_boost = hud.speedBoostEnd > tNow
+            flags.blade_expand = (hud.expandEnd or 0.0) > tNow
             flags.red_name = hud.isRedName == true
             flags.leader = hud.isLeader == true
             flags.killStreak = hud.killStreak or 0

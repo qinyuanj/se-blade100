@@ -1,6 +1,7 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Stats = require("common.kernel.api").Stats
+local BladeSkillMath = require("common.kernel.api").BladeSkillMath
 
 local Protocol = {}
 
@@ -48,10 +49,18 @@ end
 
 Protocol.BLADE_VISUAL_BY_LEVEL = BLADE_VISUAL_BY_LEVEL
 
-function Protocol.pack_player_attrs(playerState)
+function Protocol.pack_player_attrs(playerState, now)
+  if now ~= nil then
+    Stats.sync_effective_blade_length(playerState, now)
+  end
   local anchor = playerState.anchor
   local computed = playerState.stats
   local mask = Geometry.mask_from_durabilities(playerState.blades, computed.bladeCount)
+  local expandActiveEnd = BladeSkillMath.get_active_end(playerState, Config.BLADE_SKILL.EXPAND, now or 0.0)
+  local expandCdEnd = BladeSkillMath.get_cooldown_end(playerState, Config.BLADE_SKILL.EXPAND)
+  if expandCdEnd <= (now or 0.0) then
+    expandCdEnd = 0.0
+  end
 
   return {
     [ATTRS.ANCHOR_TIME] = anchor.anchorTime,
@@ -75,6 +84,10 @@ function Protocol.pack_player_attrs(playerState)
     [ATTRS.IS_RED_NAME] = playerState.isRedName == true,
     [ATTRS.BODY_RADIUS] = computed.bodyRadius or Config.BODY_RADIUS,
     [ATTRS.DISPLAY_NAME] = playerState.name or tostring(playerState.userId or ""),
+    [ATTRS.HEALTH] = playerState.health or 0,
+    [ATTRS.MAX_HEALTH] = computed.maxHealth or Config.BASE_MAX_HEALTH,
+    [ATTRS.SKILL_EXPAND_END] = expandActiveEnd,
+    [ATTRS.SKILL_EXPAND_CD_END] = expandCdEnd,
   }
 end
 
@@ -322,6 +335,7 @@ end
 
 function Protocol.build_hud_payload(playerState, now)
   local tNow = now or 0.0
+  Stats.sync_effective_blade_length(playerState, tNow)
   local s = playerState.stats
   local perm = playerState.permStats or {}
   local run = playerState.runStats or {}
@@ -345,6 +359,11 @@ function Protocol.build_hud_payload(playerState, now)
   local speedBoostRemain = math.max(0.0, (playerState.speedBoostEnd or 0.0) - tNow)
   local state = playerState.state or Config.PLAYER_STATE.ALIVE
   local heldItem = playerState.heldItem or ""
+  local canUseExpand, expandDisabledReason = BladeSkillMath.can_cast(
+    playerState, Config.BLADE_SKILL.EXPAND, tNow
+  )
+  local expandActiveEnd = BladeSkillMath.get_active_end(playerState, Config.BLADE_SKILL.EXPAND, tNow)
+  local expandCdRemain = math.max(0.0, BladeSkillMath.get_cooldown_end(playerState, Config.BLADE_SKILL.EXPAND) - tNow)
 
   return {
     kind = "hud_stats",
@@ -358,6 +377,12 @@ function Protocol.build_hud_payload(playerState, now)
     blades = bladesSnapshot,
     bladeSpeedDeg = s.bladeSpeedDeg,
     bladeLength = s.bladeLength,
+    baseBladeLength = s.baseBladeLength or s.bladeLength,
+    expandRemain = math.max(0.0, expandActiveEnd - tNow),
+    expandCdRemain = expandCdRemain,
+    expandCdTotal = Config.BLADE_EXPAND_COOLDOWN,
+    canUseExpand = canUseExpand,
+    expandDisabledReason = expandDisabledReason,
     walkSpeed = s.walkSpeed,
     health = playerState.health,
     maxHealth = s.maxHealth,
@@ -387,7 +412,7 @@ function Protocol.build_hud_payload(playerState, now)
       bladeLevel = s.bladeLevel >= Config.MAX_LEVEL,
       bladeCount = s.bladeCount >= Config.MAX_BLADE_COUNT,
       bladeSpeed = s.bladeSpeedDeg >= Config.MAX_BLADE_SPEED_DEG,
-      bladeLength = s.bladeLength >= Config.MAX_BLADE_LENGTH,
+      bladeLength = (s.baseBladeLength or s.bladeLength) >= Config.MAX_BLADE_LENGTH,
       walkSpeed = ((perm.move or 0) + (run.move or 0)) >= Config.MAX_MOVE_STEPS,
       maxHealth = ((perm.hp or 0) + (run.hp or 0)) >= Config.MAX_HP_STEPS,
     },
@@ -662,6 +687,8 @@ Protocol.FX_EVENT_TYPE = {
   BLADE_BREAK = "blade_break",
   BLADE_CLASH = "blade_clash",
   PLAYER_HIT = "player_hit",
+  BLADE_SKILL_STARTED = "blade_skill_started",
+  BLADE_SKILL_ENDED = "blade_skill_ended",
   PERM_ITEM_PURCHASED = "perm_item_purchased",
   KEEP_RESPAWN_RESTORED = "keep_respawn_restored",
 }

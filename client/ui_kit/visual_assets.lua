@@ -54,6 +54,20 @@ VisualAssets.KILL_CALLOUT = {
   outlineWidth = 3,
 }
 
+VisualAssets.DAMAGED_BAR = {
+  offsetY = 2.72,
+  width = 120,
+  height = 14,
+  borderWidth = 2,
+  image = "official://image/11017",
+  bgColor = { r = 20, g = 45, b = 82, a = 255 },
+  fillColor = { r = 255, g = 73, b = 92, a = 255 },
+  nearDistance = 15.0,
+  maxCount = 6,
+  holdDuration = 3.0,
+  fadeDuration = 0.5,
+}
+
 VisualAssets.HELD_ITEM_OFFSET_Y = 2.55
 VisualAssets.HELD_ITEM_SCALE = 0.55
 VisualAssets.HELD_ITEM_VISUALS = {
@@ -115,6 +129,22 @@ VisualAssets.HELD_ITEM_VISUALS = {
 }
 
 VisualAssets.FX_ASSETS = {
+  blade_expand = {
+    waveEffectId = "official://effect/2032",
+    trailEffectId = "official://effect/1986",
+    sparkEffectId = "official://effect/2073",
+    audioId = "official://audio/10757",
+    duration = 1.2,
+    trailDuration = 2.0,
+    volume = 92,
+    nearDistance = 22.0,
+    sparkCooldown = 0.06,
+    sparkDuration = 0.5,
+    sparkScale = 1.1,
+    waveScale = 1.6,
+    bladeColor = { r = 255, g = 158, b = 36 },
+    trailFollow = { offsetX = 0.0, offsetY = 0.55, offsetZ = 0.0, scale = 1.35, bindType = "POS" },
+  },
   ice_break = {
     effectId = "official://effect/320",
     audioId = "official://audio/4876",

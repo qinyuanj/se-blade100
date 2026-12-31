@@ -6,6 +6,7 @@ local HudSurvivalSection      = require("client.hud.hud_survival_section")
 local HudStatsSection         = require("client.hud.hud_stats_section")
 local HudItemMiniboardSection = require("client.hud.hud_item_miniboard_section")
 local HudFeedbackArrowSection = require("client.hud.hud_feedback_arrow_section")
+local HudSkillSection        = require("client.hud.hud_skill_section")
 
 local build_api = EuiPrimitives.build_api
 local resolve_resolution = EuiPrimitives.resolve_resolution
@@ -48,6 +49,7 @@ function UiHudView.new()
   self._stats = HudStatsSection.new()
   self._itemMiniboard = HudItemMiniboardSection.new()
   self._feedbackArrow = HudFeedbackArrowSection.new()
+  self._skill = HudSkillSection.new()
   return self
 end
 
@@ -105,6 +107,12 @@ function UiHudView:Init(ctx)
     parent   = panelCombatHud,
     api      = api,
     layout   = layout,
+    getGoodsQuote = function(goodsId)
+      if self.ctx and self.ctx.getGoodsQuote then
+        return self.ctx.getGoodsQuote(goodsId)
+      end
+      return nil
+    end,
     onToggle = function()
       self:ToggleStatsExpanded()
     end,
@@ -145,11 +153,23 @@ function UiHudView:Init(ctx)
       end
     end,
   })
+  local skillNodes = self._skill:init({
+    world = world,
+    parent = panelCombatHud,
+    api = api,
+    layout = layout,
+    onUseBladeExpand = function()
+      if self.ctx and self.ctx.onUseBladeExpand then
+        self.ctx.onUseBladeExpand()
+      end
+    end,
+  })
 
   register_section_nodes(self.nodes, survivalNodes)
   register_section_nodes(self.nodes, statsNodes)
   register_section_nodes(self.nodes, itemMiniNodes)
   register_section_nodes(self.nodes, feedbackArrowNodes)
+  register_section_nodes(self.nodes, skillNodes)
 
   self.initialized = true
   self:ApplyLayout(layout)
@@ -159,6 +179,7 @@ end
 function UiHudView:Destroy()
   self._stats:destroy()
   self._itemMiniboard:destroy()
+  self._skill:destroy()
   self._feedbackArrow:destroy()
   self._survival:destroy()
 
@@ -243,6 +264,7 @@ function UiHudView:UpdateHud(hudStats, maskOverride, now)
     self._survival:update(hudStats, maskOverride, hpPct, hpCurInt, hpMaxInt, self.layout, self.api, capsules, now)
   self._stats:update(hudStats, bladeLevel, bladeCount, resolvedHpMaxInt, self.api)
   self._itemMiniboard:update_held_item(hudStats, isDead, stunRemain, self.api)
+  self._skill:update(hudStats, now, self.api)
 end
 
 UiHudView.UpdateStats = UiHudView.UpdateHud
@@ -307,6 +329,7 @@ function UiHudView:PushFxEvent(ev, localUserId, now, worldDecided, sourceSuppres
     end
   end
   self._feedbackArrow:push_fx_event(ev, effLocalId, now, self.api, sourceSuppressed)
+  self._survival:push_fx_event(ev, effLocalId, now)
 end
 
 UiHudView.OnCombatFx = UiHudView.PushFxEvent
@@ -364,6 +387,7 @@ function UiHudView:ApplyLayout(layoutOrSw, sh, deferFctPosition)
   self._stats:apply_layout(layout, self.api)
   self._itemMiniboard:apply_layout(layout, self.api)
   self._feedbackArrow:apply_layout(layout, oldSw, oldSh, self.api, deferFctPosition)
+  self._skill:apply_layout(layout, self.api)
   return true
 end
 
@@ -374,6 +398,8 @@ function UiHudView:Step(now, dt)
     return
   end
   self._feedbackArrow:step(now, dt, self.api)
+  self._survival:step(now, dt, self.api)
+  self._skill:step(now, self.api)
 end
 
 return UiHudView

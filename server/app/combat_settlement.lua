@@ -7,6 +7,7 @@ local Protocol = require("common.protocol.api").Protocol
 local StateMatrix = require("server.core.api").StateMatrix
 local Economy = require("server.shop_rank.api").Economy
 local SyncBroadcast = require("server.app.sync_broadcast")
+local BladeSkill = require("server.app.blade_skill")
 local SessionLifecycle = require("server.app.session_lifecycle")
 local SettlementProbe = require("server.app.settlement_probe")
 
@@ -462,6 +463,10 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
     z = pos.z,
   })
 
+  local skillEndEv = BladeSkill.terminate_with_event(ctx, victim, Config.BLADE_SKILL.EXPAND, "dead", now)
+  if skillEndEv and fxEvents then
+    fxEvents[#fxEvents + 1] = skillEndEv
+  end
   if victim.isDummy then
     StateMatrix.enter_dead_state(victim)
     victim._lastSnapX = nil
@@ -683,9 +688,13 @@ function CombatSettlement.step_pvp_combat(ctx, now, fxEvents, snapshots, snapByU
   for uid, _ in pairs(clashChanged) do
     if not deadIds[uid] then
       local p = ctx.players[uid]
-      if p and p.state == Config.PLAYER_STATE.ALIVE and Stats.count_alive_blades(p) == 0 and (p.reforgeEnd or 0.0) <= 0.0 then
-        if not p.disableReforge then
+      if p and p.state == Config.PLAYER_STATE.ALIVE and Stats.count_alive_blades(p) == 0 then
+        if (p.reforgeEnd or 0.0) <= 0.0 and not p.disableReforge then
           p.reforgeEnd = now + Config.REFORGE_DURATION
+        end
+        local endEv = BladeSkill.terminate_with_event(ctx, p, Config.BLADE_SKILL.EXPAND, "shattered", now)
+        if endEv then
+          fxEvents[#fxEvents + 1] = endEv
         end
       end
       toSync[uid] = true
