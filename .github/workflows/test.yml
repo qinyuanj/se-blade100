@@ -20,12 +20,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'ci-full') && github.ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   full:
-    if: github.event.action != 'labeled' || github.event.label.name == 'ci-full'
     name: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci-full')) && 'busted-full' || 'static-and-transport' }}
     runs-on: windows-latest
     steps:
@@ -87,7 +86,10 @@ jobs:
       - name: 运行部署与同步传输回归
         if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci-full')
         run: |
-          & (Get-Command lua.exe).Source tools/fast_runner.lua --run=full --compact tests/native/slow
+          & (Get-Command lua.exe).Source tools/fast_runner.lua --run=full --compact tests/native/slow | Tee-Object -Variable output
+          if ($LASTEXITCODE -ne 0 -or -not ($output -match '^[1-9][0-9]* successes / 0 failures / 0 errors / 0 pending')) {
+            throw '定向回归未全部通过或未执行用例'
+          }
 
       - name: 运行完整测试
         if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci-full')
