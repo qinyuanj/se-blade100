@@ -1065,6 +1065,7 @@ describe("repo mechanical contracts", function()
       "client/hud/hud_item_miniboard_section.lua",
       "client/hud/hud_feedback_arrow_section.lua",
       "client/hud/hud_tutorial_section.lua",
+      "client/hud/hud_skill_section.lua",
     }) do
       local code = strip_comments_only(read_text(path))
       for _, tbl in ipairs({ "UPGRADE_LABELS", "HELD_ITEM_LABELS", "HELD_CAST_TIPS", "CONTROL_TIPS" }) do
@@ -1569,6 +1570,7 @@ describe("repo mechanical contracts", function()
       "client/hud/hud_item_miniboard_section.lua",
       "client/hud/hud_feedback_arrow_section.lua",
       "client/hud/hud_tutorial_section.lua",
+      "client/hud/hud_skill_section.lua",
     }
     local forbiddenHudSectionDeps = {
       ["client.hud.ui_hud_view"] = true,
@@ -1578,6 +1580,7 @@ describe("repo mechanical contracts", function()
       ["client.hud.hud_item_miniboard_section"] = true,
       ["client.hud.hud_feedback_arrow_section"] = true,
       ["client.hud.hud_tutorial_section"] = true,
+      ["client.hud.hud_skill_section"] = true,
     }
     for _, sectionPath in ipairs(hudSectionFiles) do
       local sectionSrc = strip_comments_only(read_text(sectionPath))
@@ -1623,6 +1626,8 @@ describe("repo mechanical contracts", function()
       "client/hud/hud_item_miniboard_section.lua",
       "client/hud/hud_feedback_arrow_section.lua",
       "client/hud/hud_tutorial_section.lua",
+      "client/hud/hud_skill_section.lua",
+      "client/ui_kit/price_display.lua",
       "client/menus/ui_respawn_shop_view.lua",
       "client/menus/ui_leaderboard_view.lua",
       "client/devtools/gm/ui_gm_panel.lua",

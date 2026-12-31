@@ -95,8 +95,11 @@ describe("host SE 引擎适配连线", function()
 
     local stateEv = driver.get_remote_event("Blade100_State")
     assert.is_not_nil(stateEv)
-    assert.is_true(#stateEv.sentClient >= 1)
+    assert.are.equal(2, #stateEv.sentClient, "默认进房须只下发一次 HUD 与一次教学进度")
     assert.are.equal("hud_stats", stateEv.sentClient[1].args.kind)
+    assert.are.equal("tutorial_progress", stateEv.sentClient[2].args.kind)
+    assert.are.equal("move", stateEv.sentClient[2].args.step)
+    assert.is_true(stateEv.sentClient[2].args.active)
 
     for _ = 1, 60 do
       driver.tick(1 / 30)

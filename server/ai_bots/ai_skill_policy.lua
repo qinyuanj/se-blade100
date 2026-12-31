@@ -13,6 +13,29 @@ local TIME_EPS = 1e-9
 local abs = math.abs
 local max = math.max
 
+-- 战术阈值：损伤/生命比例与优势比（比值）和距离余量（米）分开命名，避免调档时误联动
+local THRESHOLD = {
+  SELF_BLADE_LOSS_RATIO = 0.35,
+  SELF_LOW_HP_RATIO = 0.45,
+  DISADV_ENEMY_ADV_RATIO = 0.95,
+  DISADV_PRESSURE_MARGIN_M = 1.2,
+  DEFENSE_RANGE_MARGIN_M = 2.0,
+  EXPAND_RANGE_MARGIN_M = 0.75,
+  ELITE_INVULNERABLE_DEF_MARGIN_M = 1.5,
+  ELITE_PUNISH_EXPAND_MARGIN_M = 0.6,
+  ELITE_PRESSURE_MARGIN_M = 0.8,
+  ELITE_PRESSURE_ADV_RATIO = 1.05,
+  ELITE_COUNTER_ADV_RATIO = 0.85,
+  ELITE_CLOSE_DEF_MARGIN_M = -0.35,
+  ELITE_CLOSE_DEF_ADV_RATIO = 0.95,
+  ELITE_GUARD_ENEMY_REACH_MARGIN_M = 0.25,
+  ELITE_GUARD_HP_RATIO = 0.5,
+  NOVICE_DEFENSE_HP_RATIO = 0.4,
+  NOVICE_MISJUDGE_EXTRA_M = 8.0,
+  PENDING_EXPAND_RANGE_MARGIN_M = 1.0,
+  PENDING_DEFENSE_RANGE_MARGIN_M = 2.5,
+}
+
 local function tuning_for(tier)
   local id = tier and tier.id or "standard"
   return AiConfig.BLADE_SKILL_TUNING[id] or AiConfig.BLADE_SKILL_TUNING.standard
@@ -81,17 +104,17 @@ local function is_disadvantaged(perception, target, distance)
   if selfAlive < enemyAlive then
     return true
   end
-  if (perception.selfBladeDamageRatio or 0.0) >= 0.35 then
+  if (perception.selfBladeDamageRatio or 0.0) >= THRESHOLD.SELF_BLADE_LOSS_RATIO then
     return true
   end
   local hpRatio = perception.selfHpRatio or 1.0
   local targetMaxHp = target.maxHp or Config.BASE_MAX_HEALTH
   local targetHpRatio = targetMaxHp > 0 and ((target.hp or 0.0) / targetMaxHp) or 1.0
-  if hpRatio <= 0.45 and hpRatio < targetHpRatio then
+  if hpRatio <= THRESHOLD.SELF_LOW_HP_RATIO and hpRatio < targetHpRatio then
     return true
   end
   local enemyReach = target.rOut or (target.bodyRadius or Config.BODY_RADIUS)
-  if distance <= enemyReach + 1.2 and (target.advRatio or 1.0) < 0.95 then
+  if distance <= enemyReach + THRESHOLD.DISADV_PRESSURE_MARGIN_M and (target.advRatio or 1.0) < THRESHOLD.DISADV_ENEMY_ADV_RATIO then
     return true
   end
   return false
@@ -139,14 +162,14 @@ local function pick_standard(bot, perception, now)
   local distance = target_distance(target, perception)
   if is_disadvantaged(perception, target, distance) then
     local enemyReach = target.rOut or (target.bodyRadius or Config.BODY_RADIUS)
-    local defenseRange = max(enemyReach, base_reach(bot)) + 2.0
+    local defenseRange = max(enemyReach, base_reach(bot)) + THRESHOLD.DEFENSE_RANGE_MARGIN_M
     if canDefense and distance <= defenseRange then
       return DEFENSE_ID, target, false
     end
     return nil, nil, false
   end
   local expandReach = base_reach(bot) + Config.BLADE_EXPAND_BONUS_LENGTH
-  if canExpand and distance <= expandReach + 0.75 then
+  if canExpand and distance <= expandReach + THRESHOLD.EXPAND_RANGE_MARGIN_M then
     return EXPAND_ID, target, false
   end
   return nil, nil, false
@@ -181,50 +204,50 @@ local function pick_elite(bot, perception, now)
   local enemyDefending = target_is_defending(target, now)
 
   if target.invulnerable then
-    if canDefense and distance <= enemyReach + 1.5 then
+    if canDefense and distance <= enemyReach + THRESHOLD.ELITE_INVULNERABLE_DEF_MARGIN_M then
       return DEFENSE_ID, target, false
     end
     return nil, nil, false
   end
 
   if target.stunned or enemyAlive == 0 then
-    if canExpand and distance <= expandReach + 0.6 then
+    if canExpand and distance <= expandReach + THRESHOLD.ELITE_PUNISH_EXPAND_MARGIN_M then
       return EXPAND_ID, target, false
     end
   end
 
   local advRatio = target.advRatio or 1.0
-  local pressured = distance <= enemyReach + 0.8
-    and (advRatio < 1.05 or enemyExpanding or target.stunned)
+  local pressured = distance <= enemyReach + THRESHOLD.ELITE_PRESSURE_MARGIN_M
+    and (advRatio < THRESHOLD.ELITE_PRESSURE_ADV_RATIO or enemyExpanding or target.stunned)
   local disadvantaged = is_disadvantaged(perception, target, distance)
     or pressured
-    or (selfDamage >= 0.35 and distance <= enemyReach + 1.5)
+    or (selfDamage >= THRESHOLD.SELF_BLADE_LOSS_RATIO and distance <= enemyReach + THRESHOLD.ELITE_INVULNERABLE_DEF_MARGIN_M)
   if disadvantaged then
-    local defenseRange = max(enemyReach, selfReach) + 2.0
+    local defenseRange = max(enemyReach, selfReach) + THRESHOLD.DEFENSE_RANGE_MARGIN_M
     if canDefense and distance <= defenseRange then
       return DEFENSE_ID, target, false
     end
-    if canExpand and (target.stunned or enemyAlive == 0 or advRatio < 0.85 or enemyExpanding)
-      and distance <= expandReach + 0.6
+    if canExpand and (target.stunned or enemyAlive == 0 or advRatio < THRESHOLD.ELITE_COUNTER_ADV_RATIO or enemyExpanding)
+      and distance <= expandReach + THRESHOLD.ELITE_PUNISH_EXPAND_MARGIN_M
     then
       return EXPAND_ID, target, false
     end
     return nil, nil, false
   end
 
-  if canDefense and enemyExpanding and distance <= enemyReach + 0.8 then
+  if canDefense and enemyExpanding and distance <= enemyReach + THRESHOLD.ELITE_PRESSURE_MARGIN_M then
     return DEFENSE_ID, target, false
   end
 
-  if distance <= selfReach - 0.35 then
-    if canDefense and (advRatio < 0.95 or selfAlive < enemyAlive) then
+  if distance <= selfReach + THRESHOLD.ELITE_CLOSE_DEF_MARGIN_M then
+    if canDefense and (advRatio < THRESHOLD.ELITE_CLOSE_DEF_ADV_RATIO or selfAlive < enemyAlive) then
       return DEFENSE_ID, target, false
     end
     return nil, nil, false
   end
 
-  if canExpand and distance <= expandReach + 0.6 then
-    if enemyDefending and distance <= enemyReach + 0.25 and targetHpRatio > 0.5 then
+  if canExpand and distance <= expandReach + THRESHOLD.ELITE_PUNISH_EXPAND_MARGIN_M then
+    if enemyDefending and distance <= enemyReach + THRESHOLD.ELITE_GUARD_ENEMY_REACH_MARGIN_M and targetHpRatio > THRESHOLD.ELITE_GUARD_HP_RATIO then
       return nil, nil, false
     end
     return EXPAND_ID, target, false
@@ -241,7 +264,7 @@ local function find_novice_target(bot, perception)
   if not candidate then
     return nil
   end
-  local misjudgeRange = base_reach(bot) + Config.BLADE_EXPAND_BONUS_LENGTH + 8.0
+  local misjudgeRange = base_reach(bot) + Config.BLADE_EXPAND_BONUS_LENGTH + THRESHOLD.NOVICE_MISJUDGE_EXTRA_M
   if target_distance(candidate, perception) <= misjudgeRange then
     return candidate
   end
@@ -263,7 +286,7 @@ local function pick_novice(bot, perception, now, tuning, aiState)
   local hpRatio = perception.selfHpRatio or 1.0
   local suitable = (not target.protected)
     and (not target.invulnerable)
-    and distance <= expandReach + 0.75
+    and distance <= expandReach + THRESHOLD.EXPAND_RANGE_MARGIN_M
   local misjudge = false
   if not suitable then
     local chance = tuning.misjudgeChance or 0.0
@@ -273,7 +296,7 @@ local function pick_novice(bot, perception, now, tuning, aiState)
     misjudge = true
   end
   local skillId = nil
-  if canDefense and hpRatio <= 0.4 then
+  if canDefense and hpRatio <= THRESHOLD.NOVICE_DEFENSE_HP_RATIO then
     skillId = DEFENSE_ID
   elseif canExpand then
     skillId = EXPAND_ID
@@ -442,13 +465,13 @@ function AiSkillPolicy.step_pending(botSnap, player, snapByUid, now, aiState)
     if tInv then
       return nil
     end
-    local maxD = base_reach(player) + Config.BLADE_EXPAND_BONUS_LENGTH + 1.0
+    local maxD = base_reach(player) + Config.BLADE_EXPAND_BONUS_LENGTH + THRESHOLD.PENDING_EXPAND_RANGE_MARGIN_M
     if distSq > maxD * maxD then
       return nil
     end
   elseif skillId == DEFENSE_ID then
     local enemyReach = targetSnap.rOut or ((targetSnap.bodyRadius or Config.BODY_RADIUS) + Config.BASE_BLADE_LENGTH)
-    local maxD = max(enemyReach, base_reach(player)) + 2.5
+    local maxD = max(enemyReach, base_reach(player)) + THRESHOLD.PENDING_DEFENSE_RANGE_MARGIN_M
     if distSq > maxD * maxD then
       return nil
     end

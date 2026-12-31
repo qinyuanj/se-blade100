@@ -933,7 +933,6 @@ function MemoryWorldFxAdapter.new(opts)
   function adapter:get_red_name_badges() return redNameBadges end
   function adapter:get_red_name_history() return redNameHistory end
   function adapter:get_kill_callouts() return killCallouts end
-  function adapter:get_damaged_bars() return damagedBars end
   function adapter:get_fresnel_calls() return fresnelCalls end
   function adapter:get_ice_scale_calls() return iceScaleCalls end
   function adapter:get_loot_hover_calls() return lootHoverCalls end

@@ -483,7 +483,7 @@ describe("issue-243 刀阵扩张：状态白名单、重复点击、E 独立与�
     assert.is_true(rt:on_intent("p1", { kind = USE_SKILL_KIND, skillId = "unknown_x" }).used == false)
   end)
 
-  it("为 #244 预留双招互斥/锁定接口：另一刀阵招式生效时返回 locked 且不耗冷却", function()
+  it("双招互斥/锁定：另一刀阵招式生效时返回 locked 且不耗冷却", function()
     local p = join_clean("p1")
     local now = host.ports.clock.now()
     p.skillActive = { [Config.BLADE_SKILL.DEFENSE] = { startAt = now - 0.1, endAt = now + 1.0 } }
@@ -808,7 +808,7 @@ describe("issue-243 刀阵扩张：刀色、表现分层与终止清理", functi
     assert.is_not_nil(find_effect(effects, cfg.waveEffectId), "本人应有外扩波特效")
     local trail = find_effect(effects, cfg.trailEffectId, "p1")
     assert.is_not_nil(trail, "本人应有跟随刀尾特效")
-    assert.is_true(trail.follow ~= nil or trail.targetUserId == "p1")
+    assert.are.equal(cfg.trailFollow, trail.follow, "刀尾特效必须携带配置的跟随方式而非只靠归属标记")
     assert.is_false(trail.destroyed)
     assert.is_true(has_sound(memHost, cfg.audioId), "本人应有扩张音效")
 

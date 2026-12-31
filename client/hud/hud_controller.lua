@@ -65,6 +65,46 @@ local function make_readonly_signal(inner)
   }
 end
 
+local function deep_copy_table(value, seen)
+  if type(value) ~= "table" then
+    return value
+  end
+  seen = seen or {}
+  local existing = seen[value]
+  if existing ~= nil then
+    return existing
+  end
+  local copy = {}
+  seen[value] = copy
+  for k, v in pairs(value) do
+    copy[deep_copy_table(k, seen)] = deep_copy_table(v, seen)
+  end
+  return copy
+end
+
+local function make_readonly_copy_signal(inner)
+  local wrappedByFn = setmetatable({}, { __mode = "k" })
+  return {
+    now = function()
+      return deep_copy_table(inner:now())
+    end,
+    subscribe = function(_, fn)
+      local wrapped = function(v)
+        return fn(deep_copy_table(v))
+      end
+      wrappedByFn[fn] = wrapped
+      return inner:subscribe(wrapped)
+    end,
+    unsubscribe = function(_, fn)
+      local wrapped = wrappedByFn[fn]
+      if wrapped then
+        wrappedByFn[fn] = nil
+        inner:unsubscribe(wrapped)
+      end
+    end,
+  }
+end
+
 local function is_suppressed(rs, boardOpen)
   return (rs ~= nil and rs.visible == true) or (boardOpen == true)
 end
@@ -694,7 +734,7 @@ function HudController.new(port)
     leaderboardOpen = make_readonly_signal(states.leaderboardOpen),
     localUserId = make_readonly_signal(states.localUserId),
     combatHudSuppressed = make_readonly_signal(combatHudSuppressedMemo),
-    tutorial = make_readonly_signal(states.tutorial),
+    tutorial = make_readonly_copy_signal(states.tutorial),
   }
   return self
 end
@@ -846,12 +886,8 @@ function HudController:on_state_message(payload, charAttrs, now)
     end
     spoke.batch(apply_room_leaderboards_batch, d, boardPayload, hasMask, nextMask)
   elseif payload.kind == "tutorial_progress" then
-    local nextTutorial = {}
-    for k, v in pairs(payload) do
-      nextTutorial[k] = v
-    end
-    d.tutorial = nextTutorial
-    d.states.tutorial:set(nextTutorial)
+    d.tutorial = deep_copy_table(payload)
+    d.states.tutorial:set(deep_copy_table(payload))
   elseif hasMask then
     d.bladeMask = nextMask
     d.states.bladeMask:set(nextMask)
@@ -907,7 +943,7 @@ function HudController:request_use_held_item(dir)
   return true, nil
 end
 
--- 通用刀阵主动释放内部入口：为 #244 预留 skillId 参数；不乐观改冷却，完全以服务端 HUD 为准
+-- 通用刀阵主动释放内部入口：统一裁决扩张与收刀防御；不乐观改冷却，完全以服务端 HUD 为准
 local function request_blade_skill_internal(self, skillId)
   local d = get_internal(self)
   local id = skillId or Config.BLADE_SKILL.EXPAND
