@@ -423,84 +423,64 @@ function UiLayout.Compute(sw, sh)
   local respawnSafeSide = math.max(safeX, leftSysRailX, sw - rightSysRailX)
   local availRespawnW = math.max(1, sw - 2 * respawnSafeSide)
   local respawnModalW = math.min(availRespawnW, 2280 * scale)
-  local respawnPadV = math.max(safeBottom + math.min(8 * scale, sh * 0.02), math.min(28 * coreScale, sh * 0.03))
-  local respawnModalH = math.max(1, sh - 2 * respawnPadV)
-  local respawnCenterY = sh * 0.5
+  local respawnBottomY = math.max(0, safeBottom)
+  local respawnTopY = math.max(respawnBottomY + 1, topSafeY)
+  local respawnModalH = math.max(1, respawnTopY - respawnBottomY)
+  local respawnCenterY = respawnBottomY + respawnModalH * 0.5
   local respawnPad = math.min(14 * scale, respawnModalW * 0.02, respawnModalH * 0.02)
-  local respawnGap = math.min(10 * scale, respawnModalH * 0.015)
-  local innerRespawnH = math.max(3, respawnModalH - 2 * respawnPad - 2 * respawnGap)
-  local topSectionH = 124 * scale
-  local bottomSectionH = 138 * scale
-  local minMidSectionH = 300 * scale
-  local midSectionH
-  if topSectionH + bottomSectionH + minMidSectionH > innerRespawnH then
-    local ratio = innerRespawnH / (topSectionH + bottomSectionH + minMidSectionH)
-    topSectionH = topSectionH * ratio
-    bottomSectionH = bottomSectionH * ratio
-    midSectionH = math.max(1, innerRespawnH - topSectionH - bottomSectionH)
-  else
-    midSectionH = innerRespawnH - topSectionH - bottomSectionH
-  end
-
-  local bottomSectionBottomY = respawnPad
-  local bottomSectionTopY = bottomSectionBottomY + bottomSectionH
-  local bottomSectionCenterY = bottomSectionBottomY + bottomSectionH * 0.5
-
-  local midSectionBottomY = bottomSectionTopY + respawnGap
-  local midSectionTopY = midSectionBottomY + midSectionH
-  local midSectionCenterY = midSectionBottomY + midSectionH * 0.5
-
-  local topSectionBottomY = midSectionTopY + respawnGap
-  local topSectionTopY = topSectionBottomY + topSectionH
-  local topSectionCenterY = topSectionBottomY + topSectionH * 0.5
-
-  local ctaGap = math.min(20 * scale, respawnModalW * 0.04)
+  local respawnGap = math.min(12 * scale, respawnModalW * 0.015, respawnModalH * 0.02)
   local innerW = math.max(2, respawnModalW - 2 * respawnPad)
-  local leftCtaW = math.max(1, math.floor((innerW - ctaGap) * 0.42))
-  local rightCtaW = innerW - ctaGap - leftCtaW
-  if rightCtaW <= 0 then
-    leftCtaW = (innerW - ctaGap) * 0.42
-    rightCtaW = innerW - ctaGap - leftCtaW
-  end
-  local cardGap = math.min(14 * scale, innerW * 0.02, midSectionH * 0.04)
+  local innerH = math.max(2, respawnModalH - 2 * respawnPad)
+  local respawnLeftPanelW = math.max(1, math.floor((innerW - respawnGap) * 0.34))
+  local respawnRightPanelW = math.max(1, innerW - respawnGap - respawnLeftPanelW)
+  local panelCenterY = respawnModalH * 0.5
+  local leftPanelCenterX = respawnPad + respawnLeftPanelW * 0.5
+  local rightPanelCenterX = respawnPad + respawnLeftPanelW + respawnGap + respawnRightPanelW * 0.5
+
+  local rightPad = math.min(10 * scale, respawnRightPanelW * 0.02, innerH * 0.02)
+  local rightTitleH = math.min(38 * scale, math.max(1, innerH * 0.05))
+  local rightGap = math.min(10 * scale, respawnRightPanelW * 0.015, innerH * 0.015)
+  local rightContentH = math.max(1, innerH - 2 * rightPad - rightTitleH - rightGap)
+  local rightBottomRowH = math.max(1, rightContentH * 0.25)
+  local rightPermGridH = math.max(1, rightContentH - rightBottomRowH - 2 * rightGap)
+  local rightRowH = math.max(1, (rightPermGridH - rightGap) / 2)
+  local rightCellW = math.max(1, (respawnRightPanelW - 2 * rightPad - 2 * rightGap) / 3)
 
   local respawn = {
     safeSide      = respawnSafeSide,
     modalW        = respawnModalW,
     modalH        = respawnModalH,
     modalCenter   = { x = sw * 0.5, y = respawnCenterY },
-    headerH       = topSectionH,
+    modalTopY     = respawnTopY,
+    modalBottomY  = respawnBottomY,
+    headerH       = rightTitleH,
     pad           = respawnPad,
-    colGap        = ctaGap,
+    colGap        = respawnGap,
     sectionGap    = respawnGap,
-    leftColW      = leftCtaW,
-    rightColW     = rightCtaW,
-    topSection    = {
-      y       = topSectionCenterY,
-      h       = topSectionH,
-      topY    = topSectionTopY,
-      bottomY = topSectionBottomY,
+    leftColW      = respawnLeftPanelW,
+    rightColW     = respawnRightPanelW,
+    leftPanel     = {
+      x = leftPanelCenterX,
+      y = panelCenterY,
+      w = respawnLeftPanelW,
+      h = innerH,
     },
-    midSection    = {
-      y       = midSectionCenterY,
-      h       = midSectionH,
-      topY    = midSectionTopY,
-      bottomY = midSectionBottomY,
-      cols    = 4,
-      rows    = 2,
-      gap     = cardGap,
-      cardW   = (innerW - 3 * cardGap) / 4,
-      cardH   = (midSectionH - cardGap) / 2,
+    rightPanel    = {
+      x = rightPanelCenterX,
+      y = panelCenterY,
+      w = respawnRightPanelW,
+      h = innerH,
     },
-    bottomSection = {
-      y         = bottomSectionCenterY,
-      h         = bottomSectionH,
-      topY      = bottomSectionTopY,
-      bottomY   = bottomSectionBottomY,
-      ctaGap    = ctaGap,
-      ctaW      = leftCtaW,
-      leftCtaW  = leftCtaW,
-      rightCtaW = rightCtaW,
+    rightGrid     = {
+      cols       = 3,
+      rows       = 2,
+      pad        = rightPad,
+      gap        = rightGap,
+      titleH     = rightTitleH,
+      cellW      = rightCellW,
+      rowH       = rightRowH,
+      bottomRowH = rightBottomRowH,
+      contentH   = rightContentH,
     },
   }
 

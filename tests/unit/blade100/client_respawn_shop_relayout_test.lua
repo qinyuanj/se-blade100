@@ -89,12 +89,12 @@ local function assert_respawn_geometry(fx, sw, sh, tag, checkStrictNoOverlap)
 
   local panelRect = compute_screen_rect(fx.byName.panel_respawnShop, fx.rootNode)
   assert.is_near(layout.respawn.modalCenter.x, panelRect.cx, 1e-2, tag .. " panel.cx")
-  assert.is_near(sh * 0.5, panelRect.cy, 1e-2, tag .. " panel.cy centered")
   assert.is_near(layout.respawn.modalCenter.y, panelRect.cy, 1e-2, tag .. " panel.cy")
   assert.is_near(layout.respawn.modalW, panelRect.w, 1e-2, tag .. " panel.w")
   assert.is_near(layout.respawn.modalH, panelRect.h, 1e-2, tag .. " panel.h")
   assert.is_true(panelRect.w <= 2280 * layout.scale + 1e-2, tag .. " max width cap")
-  assert.is_true(panelRect.h >= sh * 0.85 - 1e-2, tag .. " panel fills full screen height")
+  assert.is_true(panelRect.y1 >= layout.safeBottom - 1e-2, tag .. " panel above safeBottom")
+  assert.is_true(panelRect.y2 <= layout.topSafeY + 1e-2, tag .. " panel below topSafeY")
   assert_inside(panelRect, screenRect, tag .. " panel in screen")
   if checkStrictNoOverlap then
     assert.is_true(panelRect.x1 >= layout.respawn.safeSide - 1e-2, tag .. " left safeSide")
@@ -104,17 +104,15 @@ end
 
 local function assert_respawn_sections_clean(fx, _sw, _sh, tag)
   local panelRect = compute_screen_rect(fx.byName.panel_respawnShop, fx.rootNode)
-  local topRect = compute_screen_rect(fx.byName.panel_respawnTopSection, fx.rootNode)
-  local midRect = compute_screen_rect(fx.byName.panel_respawnMidSection, fx.rootNode)
-  local botRect = compute_screen_rect(fx.byName.panel_respawnBottomSection, fx.rootNode)
+  local leftRect = compute_screen_rect(fx.byName.panel_respawnLeftSection, fx.rootNode)
+  local rightRect = compute_screen_rect(fx.byName.panel_respawnRightSection, fx.rootNode)
 
-  assert_inside(topRect, panelRect, tag .. " topSection")
-  assert_inside(midRect, panelRect, tag .. " midSection")
-  assert_inside(botRect, panelRect, tag .. " bottomSection")
-  assert.are.equal(0, overlap_area(topRect, midRect), tag .. " top vs mid")
-  assert.are.equal(0, overlap_area(midRect, botRect), tag .. " mid vs bot")
-  assert.is_true(topRect.y1 >= midRect.y2 - 1e-2, tag .. " top above mid")
-  assert.is_true(midRect.y1 >= botRect.y2 - 1e-2, tag .. " mid above bot")
+  assert_inside(leftRect, panelRect, tag .. " leftSection")
+  assert_inside(rightRect, panelRect, tag .. " rightSection")
+  assert.are.equal(0, overlap_area(leftRect, rightRect), tag .. " left vs right")
+  assert.is_true(leftRect.x2 <= rightRect.x1 + 1e-2, tag .. " left left of right")
+  assert.is_true(leftRect.w / panelRect.w >= 0.28 and leftRect.w / panelRect.w <= 0.42, tag .. " left about one third")
+  assert.is_true(rightRect.w > leftRect.w, tag .. " right wider than left")
 
   local leftTitle = compute_screen_rect(fx.byName.label_respawn_title, fx.rootNode)
   local leftSummary = compute_screen_rect(fx.byName.label_respawnSummary, fx.rootNode)
@@ -132,7 +130,7 @@ local function assert_respawn_sections_clean(fx, _sw, _sh, tag)
     { leftTitle, "title" }, { leftSummary, "summary" }, { midCd, "cd" }, { midSub, "cdSub" },
     { rightTimes, "times" }, { progRect, "prog" }, { pauseRect, "pause" },
   }) do
-    assert_inside(item[1], topRect, tag .. " top." .. item[2])
+    assert_inside(item[1], leftRect, tag .. " left." .. item[2])
   end
   assert.are.equal(0, overlap_area(leftTitle, leftSummary), tag .. " left rows")
   assert.are.equal(0, overlap_area(midCd, midSub), tag .. " mid rows")
@@ -152,7 +150,7 @@ local function assert_respawn_sections_clean(fx, _sw, _sh, tag)
   for _, goodsId in ipairs(SHOP_GOODS_ORDER) do
     local bRect = compute_screen_rect(fx.byName["panel_shopCardBorder_" .. goodsId], fx.rootNode)
     local bgRect = compute_screen_rect(fx.byName["panel_shopCard_" .. goodsId], fx.rootNode)
-    assert_inside(bRect, midRect, tag .. " card " .. goodsId)
+    assert_inside(bRect, rightRect, tag .. " card " .. goodsId)
     assert_inside(bgRect, bRect, tag .. " cardBg " .. goodsId)
     cardRects[#cardRects + 1] = { rect = bRect, id = goodsId }
 
@@ -184,7 +182,7 @@ local function assert_respawn_sections_clean(fx, _sw, _sh, tag)
   local lossBgRect = compute_screen_rect(fx.byName.panel_lossCompareCard, fx.rootNode)
   local lossTitleRect = compute_screen_rect(fx.byName.label_lossCompareTitle, fx.rootNode)
   local lossBodyRect = compute_screen_rect(fx.byName.label_keepLossSummary, fx.rootNode)
-  assert_inside(lossBorderRect, midRect, tag .. " lossBorder")
+  assert_inside(lossBorderRect, rightRect, tag .. " lossBorder")
   assert_inside(lossTitleRect, lossBgRect, tag .. " lossTitle")
   assert_inside(lossBodyRect, lossBgRect, tag .. " lossBody")
   assert.are.equal(0, overlap_area(lossTitleRect, lossBodyRect), tag .. " loss title vs body")
@@ -202,10 +200,10 @@ local function assert_respawn_sections_clean(fx, _sw, _sh, tag)
 
   local coinRect = compute_screen_rect(fx.byName["btn_shop_" .. GOODS_ID.COIN_RESPAWN], fx.rootNode)
   local keepRect = compute_screen_rect(fx.byName["btn_shop_" .. GOODS_ID.KEEP_RESPAWN], fx.rootNode)
-  assert_inside(coinRect, botRect, tag .. " coinBtn")
-  assert_inside(keepRect, botRect, tag .. " keepBtn")
+  assert_inside(coinRect, leftRect, tag .. " coinBtn")
+  assert_inside(keepRect, leftRect, tag .. " keepBtn")
   assert.are.equal(0, overlap_area(coinRect, keepRect), tag .. " coin vs keep")
-  assert.is_true(coinRect.x2 <= keepRect.x1 + 1e-2, tag .. " coin left of keep")
+  assert.is_true(coinRect.y1 >= keepRect.y2 - 1e-2, tag .. " coin above keep")
 
   local coinPriceIconNode = fx.byName["img_priceIcon_" .. GOODS_ID.COIN_RESPAWN]
   local coinPriceLabelNode = fx.byName["label_priceAmount_" .. GOODS_ID.COIN_RESPAWN]

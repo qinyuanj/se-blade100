@@ -50,6 +50,7 @@ local function copy_death_snapshot(snap)
     permStats = copy_stats(snap.permStats),
     runStats = copy_stats(snap.runStats),
     heldItem = snap.heldItem or "",
+    killStreak = snap.killStreak,
     isSlowed = snap.isSlowed == true,
     isSpeedBoosted = snap.isSpeedBoosted == true,
     respawnMode = snap.respawnMode,

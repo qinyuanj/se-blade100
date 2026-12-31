@@ -400,6 +400,7 @@ function Protocol.build_hud_payload(playerState, now)
     heldItem = heldItem,
     canUseHeldItem = (state == Config.PLAYER_STATE.ALIVE) and (heldItem ~= "") and (stunRemain <= 0.0),
     killCount = playerState.killCount or 0,
+    killStreak = playerState.killStreak or 0,
     isLeader = playerState.isLeader == true,
     respawnCount = playerState.respawnCount or 0,
     respawnRemain = math.max(0.0, playerState.respawnRemain or 0.0),
@@ -484,6 +485,7 @@ function Protocol.normalize_pre_death_stats(rawStats, permStats, runStats, extra
     hpSteps = hpSteps,
     runStats = Stats.copy_stats(run),
     heldItem = opts.heldItem or src.heldItem or "",
+    killStreak = opts.killStreak or src.killStreak or 0,
   }
 end
 
@@ -506,6 +508,7 @@ local function build_pre_death_stats(playerState)
   return Protocol.normalize_pre_death_stats(base, permSrc, snap.runStats, {
     deathId = snap.deathId,
     heldItem = snap.heldItem or "",
+    killStreak = snap.killStreak or 0,
     isRedName = snap.isRedName or playerState.isRedName,
     isSlowed = snap.isSlowed == true,
     isSpeedBoosted = snap.isSpeedBoosted == true,
@@ -528,6 +531,7 @@ function Protocol.build_respawn_payload(playerState, now, extra)
   local perm = Stats.copy_stats(playerState.permStats, Config.MAX_PERM_STEPS)
   local charms = Stats.clamp(playerState.permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
   local preDeathStats = isDead and build_pre_death_stats(playerState) or nil
+  local preDeathKillStreak = preDeathStats and (preDeathStats.killStreak or 0) or nil
 
   return {
     kind = "respawn_state",
@@ -538,6 +542,9 @@ function Protocol.build_respawn_payload(playerState, now, extra)
     respawnTotal = playerState.respawnTotal or 0.0,
     displaySeconds = displaySeconds,
     respawnCount = playerState.respawnCount or 0,
+    killCount = playerState.killCount or 0,
+    killStreak = playerState.killStreak or 0,
+    preDeathKillStreak = preDeathKillStreak,
     permRespawnCharmCount = charms,
     permStats = perm,
     preDeathStats = preDeathStats,
