@@ -3,6 +3,7 @@ local Config = Kernel.Config
 local Geometry = Kernel.Geometry
 local SpatialTopology = Kernel.SpatialTopology
 local TutorialState = Kernel.TutorialState
+local StateMatrix = require("server.core.api").StateMatrix
 local Protocol = require("common.protocol.api").Protocol
 local SyncBroadcast = require("server.app.sync_broadcast")
 
@@ -357,6 +358,7 @@ function Tutorial.init_on_join(player, savedTutorial, permStats, loadOk, now)
   player._tutorialTargetStep = nil
   player._tutorialSpawnedStep = nil
   player._tutorialRecoveryCount = 0
+  player._tutorialRelearn = nil
   return state
 end
 
@@ -384,6 +386,7 @@ function Tutorial.on_leave(ctx, player, _now)
   player._tutorialTargetStep = nil
   player._tutorialSpawnedStep = nil
   player._tutorialRecoveryCount = 0
+  player._tutorialRelearn = nil
 end
 
 function Tutorial.prepare_spawn_protection(player, now)
@@ -630,6 +633,44 @@ function Tutorial.complete_combat(ctx, player, now, feedback)
   return true
 end
 
+function Tutorial.on_blade_damage(ctx, attackerId, victimId, damage, now)
+  if type(damage) ~= "number" or damage <= 0.0 or attackerId == nil or attackerId == victimId then
+    return false
+  end
+  local player = ctx.players and ctx.players[attackerId] or nil
+  local victim = ctx.players and ctx.players[victimId] or nil
+  if not victim or not is_real_player(player) or not player.tutorial then
+    return false
+  end
+  local relearn = player._tutorialRelearn
+  if relearn and relearn.active then
+    if not StateMatrix.can_attack_others(player, now) then
+      return false
+    end
+    player._tutorialRelearn = nil
+    local state = player.tutorial
+    Tutorial.notify(ctx, player, now, {
+      event = "relearn_completed",
+      hintOnly = true,
+      active = false,
+      canSkip = false,
+      step = state.step,
+      protectionRemain = 0.0,
+      feedback = "重学提示完成：已用旋转的刀击中对手！",
+      feedbackUntil = now + 2.4,
+    })
+    return true
+  end
+  local state = player.tutorial
+  if not TutorialState.is_active(state) or state.step ~= TutorialState.STEP.COMBAT then
+    return false
+  end
+  if (state.protectionRemain or 0.0) > 0.0 or not StateMatrix.can_attack_others(player, now) then
+    return false
+  end
+  return Tutorial.complete_combat(ctx, player, now)
+end
+
 local function consume_protection(player, now)
   local state = player.tutorial
   local last = player._tutorialLastClockAt
@@ -738,10 +779,17 @@ end
 function Tutorial.on_intent(ctx, player, kind, now)
   if kind == Config.INTENT_KIND.RELEARN_TUTORIAL then
     local state = player.tutorial
+    local relearnActive = TutorialState.is_finished(state)
+    player._tutorialRelearn = relearnActive and { active = true, step = TutorialState.STEP.COMBAT } or nil
     Tutorial.notify(ctx, player, now, {
       event = "relearn_hint",
       hintOnly = true,
-      feedback = "当前版本重学仅提供提示，请按提示操作",
+      active = relearnActive,
+      canSkip = false,
+      step = relearnActive and TutorialState.STEP.COMBAT or (state and state.step),
+      protectionRemain = 0.0,
+      hint = TutorialState.hint_for(TutorialState.STEP.COMBAT),
+      feedback = "重学提示：用旋转的刀击中对手即可练手！",
       feedbackUntil = now + 2.4,
     })
     return {

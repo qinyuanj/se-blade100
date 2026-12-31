@@ -441,28 +441,45 @@ function Protocol.build_tutorial_payload(state, now, extra)
   local opts = type(extra) == "table" and extra or {}
   local snapshot = TutorialState.snapshot(state) or TutorialState.snapshot(TutorialState.default_state())
   local active = snapshot.active == true
+  if type(opts.active) == "boolean" then
+    active = opts.active
+  end
   local finished = snapshot.finished == true
   local target = type(opts.target) == "table" and opts.target or nil
+  local step = (type(opts.step) == "string") and opts.step or snapshot.step
+  local protectionRemain = (type(opts.protectionRemain) == "number") and opts.protectionRemain or snapshot.protectionRemain
+  local hint = opts.hint
+  if type(hint) ~= "string" then
+    if step == TutorialState.STEP.COMBAT and protectionRemain <= 0.0 then
+      hint = TutorialState.COMBAT_ENGAGE_HINT
+    else
+      hint = TutorialState.hint_for(step)
+    end
+  end
+  local canSkip = active
+  if type(opts.canSkip) == "boolean" then
+    canSkip = opts.canSkip
+  end
   return {
     kind = "tutorial_progress",
     serverTime = now or 0.0,
     status = snapshot.status,
-    step = snapshot.step,
+    step = step,
     active = active,
     finished = finished,
     completed = snapshot.completed == true,
     skipped = snapshot.skipped == true,
-    stepIndex = snapshot.stepIndex,
+    stepIndex = TutorialState.step_index(step),
     stepCount = snapshot.stepCount,
-    protectionRemain = snapshot.protectionRemain,
+    protectionRemain = protectionRemain,
     rewardClaimed = snapshot.rewardClaimed == true,
     guaranteeEnded = snapshot.guaranteeEnded == true,
     guaranteeActive = snapshot.guaranteeActive == true,
     target = target,
     targetKind = target and target.kind or nil,
     targetId = target and target.id or nil,
-    hint = TutorialState.hint_for(snapshot.step),
-    canSkip = active,
+    hint = hint,
+    canSkip = canSkip,
     relearnAvailable = finished or snapshot.status == TutorialState.STATUS.SKIPPED,
     hintOnly = opts.hintOnly == true,
     event = opts.event,

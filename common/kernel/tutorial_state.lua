@@ -44,6 +44,7 @@ TutorialState.HINTS = {
   [TutorialState.STEP.COMBAT] = "用旋转的刀击中对手！",
   [TutorialState.STEP.DONE] = "教学完成！",
 }
+TutorialState.COMBAT_ENGAGE_HINT = "保护结束，开始交战！"
 
 local VALID_STATUS = {
   active = true,
