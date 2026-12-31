@@ -76,7 +76,7 @@ function HudItemMiniboardSection:init(opts)
     SwallowTouchEnabled = true,
     LocalZOrder         = 15,
   })
-  local rimW = math.max(2, 3 * scale)
+  local rimW = max(2, 3 * scale)
   local imgHeldItemBorder = UiStyle.CreateImage(world, {
     parent       = btnUseHeldItem,
     name         = "img_heldItemBorder",
@@ -85,8 +85,8 @@ function HudItemMiniboardSection:init(opts)
     stretchArea  = STYLE.SA_CARD,
     x            = itemW * 0.5,
     y            = itemH * 0.5,
-    w            = math.max(1, itemW - 2 * rimW),
-    h            = math.max(1, itemH - 2 * rimW),
+    w            = max(1, itemW - 2 * rimW),
+    h            = max(1, itemH - 2 * rimW),
     touchEnabled = false,
     zOrder       = 0,
   }, api)
@@ -359,8 +359,8 @@ function HudItemMiniboardSection:apply_layout(layout, api)
 
   local itemW, itemH = hud.useItemSize.w, hud.useItemSize.h
   set_rect(layoutCache, "btn_useHeldItem", nodes.btn_useHeldItem, hud.useItemCenter.x, hud.useItemCenter.y, itemW, itemH, api)
-  local rimW = math.max(2, 3 * scale)
-  set_rect(layoutCache, "img_heldItemBorder", nodes.img_heldItemBorder, itemW * 0.5, itemH * 0.5, math.max(1, itemW - 2 * rimW), math.max(1, itemH - 2 * rimW), api)
+  local rimW = max(2, 3 * scale)
+  set_rect(layoutCache, "img_heldItemBorder", nodes.img_heldItemBorder, itemW * 0.5, itemH * 0.5, max(1, itemW - 2 * rimW), max(1, itemH - 2 * rimW), api)
   set_rect(layoutCache, "img_heldItemIcon", nodes.img_heldItemIcon, itemW * 0.5, itemH * 0.58, itemW * 0.52, itemH * 0.52, api)
   relayout_label(layoutCache, "label_heldItem", nodes.label_heldItem, itemW * 0.5, itemH * 0.19, max(1, itemW - min(10 * scale, itemW * 0.12)), min(34 * scale, itemH * 0.34), fsBody, api)
 

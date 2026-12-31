@@ -147,7 +147,7 @@ function Economy:load_player_perm(storage, userId)
   return permStats, Stats.clamp(charms, 0, Config.MAX_RESPAWN_CHARMS), false, loadOk, archiveFloor, savedTutorial
 end
 
-function Economy:mark_dirty(player)
+function Economy.mark_dirty(_self, player)
   if not player or not player.userId or player.permLoadFailed or is_dummy_user(player.userId, player) then
     return
   end
