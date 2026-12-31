@@ -61,7 +61,6 @@ function Runtime.new(host, opts)
     aiEnabled = (opts.aiEnabled == true),
     targetPopulation = opts.targetPopulation,
     maxBots = opts.maxBots,
-    aiSkillsEnabled = opts.aiSkillsEnabled,
   })
   return self
 end

@@ -3,9 +3,8 @@ local Geometry = require("common.kernel.api").Geometry
 local Protocol = require("common.protocol.api").Protocol
 local StateMatrix = require("server.core.api").StateMatrix
 local Runtime = require("server.app.api").Runtime
-local CombatSettlement = require("server.app.combat_settlement")
 local AiConfig = require("server.ai_bots.ai_config")
-local AiSkillPolicy = require("server.ai_bots.ai_skill_policy")
+local AiSkillBench = require("tests.support.ai_skill_bench")
 local FakeHost = require("tests.support.fake_host")
 local CombatTestHelpers = require("tests.support.combat_test_helpers")
 
@@ -22,7 +21,6 @@ local function make_runtime(seed, opts)
     aiEnabled = true,
     targetPopulation = opts.targetPopulation or 3,
     maxBots = opts.maxBots or 4,
-    aiSkillsEnabled = opts.aiSkillsEnabled,
   })
   rt:on_player_join("anchor", "Anchor")
   CombatTestHelpers.skip_tutorial(rt, "anchor")
@@ -636,13 +634,7 @@ describe("issue-245 AI 蛋仔双招：战斗结算与复活继承", function()
     tick_seconds(host, rt, 0.3)
     assert.is_not_nil(rt.players[botA].skillActive[DEFENSE_ID])
 
-    host:set_player_position("foe", 80.0, Config.SPAWN_DEFAULT_Y, 80.0)
-    local pBotPre = rt.players[botA]
-    local deathFx = {}
-    CombatSettlement.enter_dead_state(rt, pBotPre, nil, nil, host.ports.clock.now(), false, deathFx)
-    if #deathFx > 0 then
-      rt._net.broadcast_fx(Protocol.pack_fx_batch(deathFx))
-    end
+    CombatTestHelpers.kill_by_pvp(host, rt, "foe", botA)
     local pBot = rt.players[botA]
     assert.are.equal(Config.PLAYER_STATE.DEAD, pBot.state)
     assert.is_nil(pBot.skillActive[DEFENSE_ID], "阵亡立即终止防御效果")
@@ -715,259 +707,36 @@ describe("issue-245 AI 蛋仔双招：战斗结算与复活继承", function()
 end)
 
 describe("issue-245 百 AI 同场景双招决策开销、消息量与热路径分配", function()
-  local hookBackup = nil
-
-  local function run_scene(skillsEnabled)
-    local host = FakeHost.new({ start_time = 200.0, seed = 9245 })
-    local rt = Runtime.new(host.ports, {
-      aiEnabled = true,
-      targetPopulation = 100,
-      maxBots = 100,
-      aiSkillsEnabled = skillsEnabled,
-    })
-    rt:on_player_join("bench_real", "BenchReal")
-    CombatTestHelpers.skip_tutorial(rt, "bench_real")
-    host:set_player_position("bench_real", -70.0, Config.SPAWN_DEFAULT_Y, -70.0)
-
-    local botIds = {}
-    local tiers = { "novice", "standard", "elite" }
-    for i = 1, 99 do
-      local bx, bz
-      if i <= 40 then
-        local ang = i * 2.39996
-        local r = 8.0 + (i % 6) * 5.0
-        bx = -70.0 + r * math.cos(ang)
-        bz = -70.0 + r * math.sin(ang)
-      elseif i <= 70 then
-        local ang = i * 2.39996
-        local r = 4.0 + (i % 7) * 3.5
-        bx = r * math.cos(ang)
-        bz = r * math.sin(ang)
-      else
-        local ang = i * 2.39996
-        local r = 4.0 + (i % 6) * 4.0
-        bx = 55.0 + r * math.cos(ang)
-        bz = 55.0 + r * math.sin(ang)
-      end
-      local snap = rt:spawn_bot({
-        tier = tiers[(i % 3) + 1],
-        archetype = "brawler",
-        x = bx,
-        z = bz,
-      })
-      assert.is_not_nil(snap)
-      host:set_player_position(snap.userId, bx, Config.SPAWN_DEFAULT_Y, bz)
-      botIds[i] = snap.userId
-    end
-
-    local world = host.ports.world
-    local origSyncPlayer = world.sync_player
-    local syncPlayerCalls = 0
-    world.sync_player = function(...)
-      syncPlayerCalls = syncPlayerCalls + 1
-      return origSyncPlayer(...)
-    end
-
-    local origConsider = AiSkillPolicy.consider
-    local origStepPending = AiSkillPolicy.step_pending
-    hookBackup = {
-      consider = origConsider,
-      stepPending = origStepPending,
-      world = world,
-      syncPlayer = origSyncPlayer,
-      rt = rt,
-    }
-    local considerCalls = 0
-    local stepPendingCalls = 0
-    local policyAllocBytes = 0
-    local measureAlloc = false
-
-    AiSkillPolicy.consider = function(...)
-      considerCalls = considerCalls + 1
-      if not measureAlloc then
-        return origConsider(...)
-      end
-      local m0 = collectgarbage("count")
-      origConsider(...)
-      local m1 = collectgarbage("count")
-      policyAllocBytes = policyAllocBytes + (m1 - m0) * 1024.0
-    end
-    AiSkillPolicy.step_pending = function(...)
-      stepPendingCalls = stepPendingCalls + 1
-      if not measureAlloc then
-        return origStepPending(...)
-      end
-      local m0 = collectgarbage("count")
-      local res = origStepPending(...)
-      local m1 = collectgarbage("count")
-      policyAllocBytes = policyAllocBytes + (m1 - m0) * 1024.0
-      return res
-    end
-
-    local dt = Config.FIXED_DT
-    local warmupTicks = 120
-    local measureTicks = 300
-    local stepTickCpuSec = 0.0
-    local maxThinks = 0
-    local origStepTick = rt.botManager.step_tick
-    rt.botManager.step_tick = function(mgr, ...)
-      local t0 = os.clock()
-      local ret = origStepTick(mgr, ...)
-      stepTickCpuSec = stepTickCpuSec + (os.clock() - t0)
-      if (ret or 0) > maxThinks then
-        maxThinks = ret
-      end
-      return ret
-    end
-
-    host:tick_frames(rt, warmupTicks, dt)
-    considerCalls = 0
-    stepPendingCalls = 0
-    syncPlayerCalls = 0
-    local beforeBatches = #host:get_fx_batches()
-    local beforeUi = #host:get_ui_messages()
-
-    collectgarbage("collect")
-    for tick = 1, measureTicks do
-      if tick == 21 then
-        collectgarbage("stop")
-      elseif tick == 26 then
-        measureAlloc = true
-      elseif tick == 56 then
-        measureAlloc = false
-        collectgarbage("restart")
-      end
-      host:advance(dt)
-      if host.step_physics then
-        host:step_physics(dt, rt)
-      end
-      rt:on_step(dt)
-    end
-    measureAlloc = false
-    collectgarbage("restart")
-
-    local totalTicks = warmupTicks + measureTicks
-    local fxBatches = host:get_fx_batches()
-    local skillStarted = 0
-    local skillEnded = 0
-    for bi = beforeBatches + 1, #fxBatches do
-      for _, ev in ipairs(fxBatches[bi]) do
-        if ev.type == FX.BLADE_SKILL_STARTED then
-          skillStarted = skillStarted + 1
-        elseif ev.type == FX.BLADE_SKILL_ENDED then
-          skillEnded = skillEnded + 1
-        end
-      end
-    end
-    local fxBatchCount = #fxBatches - beforeBatches
-    local uiMessages = #host:get_ui_messages() - beforeUi
-
-    local policyStats = { considerUs = 0.0, pendingUs = 0.0 }
-    if skillsEnabled then
-      local microCases = {}
-      local now = host.ports.clock.now()
-      for i = 1, #botIds do
-        local entry = rt.botManager.bots[botIds[i]]
-        if entry and rt.players[botIds[i]] then
-          local clone = {}
-          for k, v in pairs(entry.aiState) do
-            clone[k] = v
-          end
-          local tier = AiConfig.TIERS[entry.tier] or AiConfig.TIERS.standard
-          local botPlayer = rt.players[botIds[i]]
-          local bx, by, bz = world.get_player_position(botIds[i])
-          microCases[#microCases + 1] = {
-            aiState = clone,
-            bot = botPlayer,
-            botSnap = { x = bx, y = by, z = bz, rOut = (botPlayer.stats and botPlayer.stats.bodyRadius or 0.6) + (botPlayer.stats and botPlayer.stats.bladeLength or 2.0) },
-            player = botPlayer,
-            perception = entry.aiState.perceptionBuf,
-            tier = tier,
-            lod = entry.lodLevel or 0,
-          }
-        end
-      end
-      local nCases = #microCases
-      local iterN = 30000
-      collectgarbage("collect")
-      local t0 = os.clock()
-      for k = 1, iterN do
-        local c = microCases[(k % nCases) + 1]
-        c.aiState.pendingSkillId = false
-        origConsider(c.bot, c.perception, c.tier, c.lod, now, c.aiState)
-      end
-      policyStats.considerUs = (os.clock() - t0) * 1e6 / iterN
-
-      local pendStates = {}
-      for i = 1, nCases do
-        local c = microCases[i]
-        pendStates[i] = {
-          botSnap = c.botSnap,
-          player = c.player,
-          aiState = { skillsEnabled = true, pendingSkillId = EXPAND_ID, pendingSkillAt = now + 10.0, pendingSkillTargetUid = botIds[i] },
-        }
-      end
-      local iterP = 50000
-      collectgarbage("collect")
-      t0 = os.clock()
-      for k = 1, iterP do
-        local p = pendStates[(k % nCases) + 1]
-        origStepPending(p.botSnap, p.player, nil, now, p.aiState)
-      end
-      policyStats.pendingUs = (os.clock() - t0) * 1e6 / iterP
-    end
-
-    AiSkillPolicy.consider = origConsider
-    AiSkillPolicy.step_pending = origStepPending
-    world.sync_player = origSyncPlayer
-    hookBackup = nil
+  it("双招对照开关只存脑态自身，管理器不保留测试专用开关字段", function()
+    local host = FakeHost.new({ start_time = 100.0, seed = 7712 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 2, maxBots = 2 })
+    assert.is_nil(rt.botManager.skillsEnabled, "BotManager 不应保留全局测试开关字段 skillsEnabled")
     rt:on_close()
+  end)
 
-    return {
-      botCount = #botIds,
-      maxThinks = maxThinks,
-      aiOnlyMsPerTick = stepTickCpuSec * 1000.0 / measureTicks,
-      considerCallsPerTick = considerCalls / measureTicks,
-      stepPendingCallsPerTick = stepPendingCalls / measureTicks,
-      policyAllocBytes = policyAllocBytes,
-      skillStarted = skillStarted,
-      skillEnded = skillEnded,
-      fxBatchesPerTick = fxBatchCount / measureTicks,
-      uiMessagesPerTick = uiMessages / measureTicks,
-      syncPlayerPerTick = syncPlayerCalls / measureTicks,
-      considerUs = policyStats.considerUs,
-      pendingUs = policyStats.pendingUs,
-      totalTicks = totalTicks,
-    }
-  end
-
-  it("1 真人 + 99 AI 跨 LOD 同场景：记录每 tick 双招决策开销与消息量，策略热路径零分配", function()
+  it("1 真人 + 99 AI 跨 LOD 同场景：预热后清零计时再采样，三路径微测与策略零分配", function()
     local onRes
     local offRes
     local ok, err = xpcall(function()
-      onRes = run_scene(true)
-      offRes = run_scene(false)
+      onRes = AiSkillBench.run_scene(true)
+      offRes = AiSkillBench.run_scene(false)
     end, debug.traceback)
     collectgarbage("restart")
-    if hookBackup then
-      AiSkillPolicy.consider = hookBackup.consider
-      AiSkillPolicy.step_pending = hookBackup.stepPending
-      hookBackup.world.sync_player = hookBackup.syncPlayer
-      hookBackup.rt:on_close()
-      hookBackup = nil
-    end
     assert.is_true(ok, tostring(err))
 
-    local considerMs = (onRes.considerUs * onRes.considerCallsPerTick) / 1000.0
-    local pendingMs = (onRes.pendingUs * onRes.stepPendingCallsPerTick) / 1000.0
-    local policyMs = considerMs + pendingMs
+    local ps = onRes.policyStats
+    local considerMs = (ps.considerUs * onRes.considerCallsPerTick) / 1000.0
+    local maxPendingUs = math.max(ps.pendingWaitUs, ps.pendingSuccessUs, ps.pendingRejectUs)
+    local pendingMsUpper = (maxPendingUs * onRes.stepPendingCallsPerTick) / 1000.0
     print(string.format(
-      "[ai_skill_bench] 100同场(1真人+99AI, LOD0/1/2) x %d ticks: policyConsider=%.2f calls/tick x %.3fus=%.4fms/tick, stepPending=%.2f calls/tick x %.3fus=%.4fms/tick, policyTotal=%.4fms/tick, alloc=%.1fB/30ticks | aiStepTick ms/tick on=%.4f off=%.4f (delta=%+.4f) | skillFx started=%d ended=%d, fxBatches/tick on=%.3f off=%.3f, uiMsg/tick on=%.3f off=%.3f, syncPlayer/tick on=%.2f off=%.2f | maxThinks/tick=%d",
-      onRes.totalTicks,
-      onRes.considerCallsPerTick, onRes.considerUs, considerMs,
-      onRes.stepPendingCallsPerTick, onRes.pendingUs, pendingMs,
-      policyMs, onRes.policyAllocBytes,
+      "[ai_skill_bench] 100同场(1真人+99AI, LOD0/1/2) 预热%d拍后采样%d拍: policyConsider=%.2f calls/tick x %.3fus=%.4fms/tick, stepPending=%.2f calls/tick, policyTotal(上界)=%.4fms/tick | aiStepTick ms/tick on=%.4f off=%.4f (delta=%+.4f) | stepPending微测us 等待=%.4f 到期成功=%.4f 到期拒绝=%.4f | allocB/call consider=%.4f wait=%.4f succ=%.4f rej=%.4f | skillFx started=%d ended=%d, fxBatches/tick on=%.3f off=%.3f, uiMsg/tick on=%.3f off=%.3f, syncPlayer/tick on=%.2f off=%.2f | maxThinks/tick=%d",
+      onRes.warmupTicks, onRes.measureTicks,
+      onRes.considerCallsPerTick, ps.considerUs, considerMs,
+      onRes.stepPendingCallsPerTick,
+      considerMs + pendingMsUpper,
       onRes.aiOnlyMsPerTick, offRes.aiOnlyMsPerTick, onRes.aiOnlyMsPerTick - offRes.aiOnlyMsPerTick,
+      ps.pendingWaitUs, ps.pendingSuccessUs, ps.pendingRejectUs,
+      ps.considerAllocPerCall, ps.pendingWaitAllocPerCall, ps.pendingSuccessAllocPerCall, ps.pendingRejectAllocPerCall,
       onRes.skillStarted, onRes.skillEnded,
       onRes.fxBatchesPerTick, offRes.fxBatchesPerTick,
       onRes.uiMessagesPerTick, offRes.uiMessagesPerTick,
@@ -976,11 +745,17 @@ describe("issue-245 百 AI 同场景双招决策开销、消息量与热路径�
     ))
 
     assert.are.equal(99, onRes.botCount)
-    assert.is_true(onRes.skillStarted > 0, "开启技能时百 AI 场景应有真实双招发动")
-    assert.are.equal(0, offRes.skillStarted, "aiSkillsEnabled=false 时 AI 不应发动双招")
-    assert.are.equal(0, offRes.skillEnded, "aiSkillsEnabled=false 时不应有 AI 技能结束事件")
-    assert.is_true(onRes.maxThinks <= AiConfig.MAX_THINKS_PER_TICK, "开启技能后思考配额不超限")
-    assert.is_true(math.abs(onRes.policyAllocBytes) < 1.0, "策略热路径应零 table/堆内存分配，实际 bytes=" .. tostring(onRes.policyAllocBytes))
-    assert.is_true(policyMs < 0.5, "技能策略自身每拍开销应远低于 0.5ms，实际 " .. tostring(policyMs))
+    assert.are.equal(120, onRes.warmupTicks)
+    assert.are.equal(300, onRes.measureTicks)
+    assert.is_true(onRes.skillStarted > 0, "默认开启双招时百 AI 场景应有真实双招发动")
+    assert.are.equal(0, offRes.skillStarted, "基线对照组（关闭 AI 双招决策）不应发动双招")
+    assert.are.equal(0, offRes.skillEnded, "基线对照组不应有 AI 双招结束事件")
+    assert.is_true(onRes.maxThinks <= AiConfig.MAX_THINKS_PER_TICK, "思考配额不超限")
+    assert.is_true(ps.pathsVerified, "step_pending 微测必须先验证确实覆盖等待、到期成功与到期拒绝三条路径")
+    assert.is_true(ps.considerAllocPerCall < 0.5, "consider 不应每次分配表（容差 0.5B/次），实际 " .. tostring(ps.considerAllocPerCall))
+    assert.is_true(ps.pendingWaitAllocPerCall < 0.5, "等待路径不应每次分配表，实际 " .. tostring(ps.pendingWaitAllocPerCall))
+    assert.is_true(ps.pendingSuccessAllocPerCall < 0.5, "到期成功路径不应每次分配表，实际 " .. tostring(ps.pendingSuccessAllocPerCall))
+    assert.is_true(ps.pendingRejectAllocPerCall < 0.5, "到期拒绝路径不应每次分配表，实际 " .. tostring(ps.pendingRejectAllocPerCall))
+    assert.is_true((considerMs + pendingMsUpper) < 0.5, "策略自身每拍开销上界应远低于 0.5ms，实际 " .. tostring(considerMs + pendingMsUpper))
   end)
 end)

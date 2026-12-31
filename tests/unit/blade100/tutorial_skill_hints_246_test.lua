@@ -5,7 +5,6 @@ local FakeHost = require("tests.support.fake_host")
 local CombatTestHelpers = require("tests.support.combat_test_helpers")
 local ClientInit = require("client.app.api").Bootstrap
 local StateMatrix = require("server.core.api").StateMatrix
-local SyncBroadcast = require("server.app.sync_broadcast")
 local RelayoutEnv = require("tests.support.relayout_test_env")
 local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
 local UiLayout = require("client.ui_kit.api").UiLayout
@@ -623,14 +622,14 @@ describe("issue-246 招式情境提示：禁发矩阵、恢复补提示与及时
     assert.is_true(session.fx.byName.panel_skillHint.Visible)
     assert.is_true(rt:get_player_snapshot("p1").tutorial.hintDefenseShown)
 
-    local now = host.ports.clock.now() + DT
-    host:set_time(now)
-    rt.players.p1.stunEnd = 0.0
-    local stunRes = StateMatrix.apply_stun(rt.players.p1, 3.0, now)
-    assert.is_true(stunRes.applied)
-    SyncBroadcast.sync_player(rt, rt.players.p1, now)
-    SyncBroadcast.send_hud(rt, rt.players.p1, now)
-    session.pump()
+    CombatTestHelpers.gm_give_item(rt, "p3", Config.HELD_ITEM.FLASHBANG)
+    local now = host.ports.clock.now()
+    rt:on_intent("p3", {
+      kind = Config.INTENT_KIND.USE_HELD_ITEM,
+      dir = { x = 0.0, z = -1.0 },
+    })
+    assert.is_true((rt.players.p1.stunEnd or 0.0) > now, "闪光弹实际命中应使 p1 进入眩晕")
+    session.stepAndPump(2)
     assert.is_false(session.fx.byName.panel_skillHint.Visible, "HUD 报告眩晕/不可发动时应立即收起提示")
   end)
 

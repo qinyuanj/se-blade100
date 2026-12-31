@@ -57,7 +57,6 @@ function BotManager.new(ports, rng, opts)
   self.ports = ports
   self.rng = rng
   self.enabled = (opts.aiEnabled == true)
-  self.skillsEnabled = opts.aiSkillsEnabled ~= false
   self.targetPopulation = clamp_population(opts.targetPopulation or AiConfig.DEFAULT_TARGET_POPULATION)
   self.maxBots = opts.maxBots or AiConfig.MAX_BOTS
   self.bots = {}
@@ -178,7 +177,6 @@ function BotManager:spawn_bot(opts)
 
   self.usedNames[displayName] = true
   local aiState = ArenaBotBrain.create_state(botUid, tierId, archetypeId, self.rng)
-  aiState.skillsEnabled = self.skillsEnabled
   local liquidityMax = self.rng.nextInt(AiConfig.LIQUIDITY_RESPAWN_MIN, AiConfig.LIQUIDITY_RESPAWN_MAX)
   local entry = {
     userId = botUid,
