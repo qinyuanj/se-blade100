@@ -583,6 +583,9 @@ function Protocol.build_respawn_payload(playerState, now, extra)
   local remain = isDead and math.max(0.0, playerState.respawnRemain or 0.0) or 0.0
   local isPaused = isDead and playerState.respawnPaused == true
   local pauseRemain = isPaused and math.max(0.0, (playerState.respawnPauseEnd or 0.0) - tNow) or 0.0
+  local pauseBudget = isDead
+      and math.max(0.0, playerState.respawnPauseBudget or Config.RESPAWN_PAUSE_MAX_SECONDS)
+    or 0.0
   local displaySeconds = (remain > 1e-9) and math.ceil(remain - 1e-9) or 0
   local perm = Stats.copy_stats(playerState.permStats, Config.MAX_PERM_STEPS)
   local charms = Stats.clamp(playerState.permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
@@ -608,6 +611,8 @@ function Protocol.build_respawn_payload(playerState, now, extra)
     shopItems = Protocol.build_shop_items(perm, charms, isDead),
     isPaused = isPaused,
     pauseRemain = pauseRemain,
+    respawnPauseBudget = pauseBudget,
+    respawnPauseExhausted = isDead and playerState.respawnPauseExhausted == true or false,
     canAutoRespawn = isDead,
     lastMode = opts.lastMode,
   }
