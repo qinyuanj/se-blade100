@@ -435,7 +435,7 @@ describe("Multi-Kill server runtime", function()
     assert.is_false(heroDead.isRedName)
     assert.are.equal(0, host:get_character("hero").attrs[Config.ATTRS.KILL_STREAK])
     assert.is_false(host:get_character("hero").attrs[Config.ATTRS.IS_RED_NAME])
-    assert.is_nil(heroDead.deathSnapshot.killStreak)
+    assert.are.equal(7, heroDead.deathSnapshot.killStreak)
     assert.is_nil(heroDead.deathSnapshot.isRedName)
 
     local deathEvent = kill_events(host:get_fx_batches()[#host:get_fx_batches()], "killer")[1]

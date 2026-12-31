@@ -420,6 +420,7 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
 
   local endedRedName = victim.isRedName == true and not victim.isDummy
   local endedRedNameStreak = endedRedName and (victim.killStreak or 0) or nil
+  local preDeathKillStreak = victim.killStreak or 0
   local isShutdown = endedRedName and killer ~= nil and killer ~= victim
   if opts and opts.death then
     opts.death.endedRedName = endedRedName
@@ -492,6 +493,7 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
     permStats = copy_stats(victim.permStats),
     runStats = copy_stats(victim.runStats),
     heldItem = victim.heldItem or "",
+    killStreak = preDeathKillStreak > 0 and preDeathKillStreak or nil,
     isSlowed = StateMatrix.is_slowed(victim, now),
     isSpeedBoosted = StateMatrix.is_speed_boosted(victim, now),
     respawnMode = nil,

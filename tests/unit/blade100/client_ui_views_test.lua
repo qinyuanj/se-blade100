@@ -1005,14 +1005,13 @@ describe("blade100 client UiRespawnShopView", function()
     charmBtn.OnClicked:Fire("p1")
     assert.are.equal(0, #boughtGoods)
 
-    assert.is_true(view.nodes.topSection.Position.y > view.nodes.midSection.Position.y)
-    assert.is_true(view.nodes.midSection.Position.y > view.nodes.bottomSection.Position.y)
+    assert.is_true(view.nodes.leftPanel.Position.x < view.nodes.rightPanel.Position.x)
 
     local leftSummary = env.byName.label_respawnSummary
     local midCountdown = env.byName.label_respawnCountdown
     local rightTimes = env.byName.label_respawnTimes
-    assert.is_true((leftSummary.Position.x + leftSummary.Size.x * 0.5) < (midCountdown.Position.x - midCountdown.Size.x * 0.5))
-    assert.is_true((midCountdown.Position.x + midCountdown.Size.x * 0.5) < (rightTimes.Position.x - rightTimes.Size.x * 0.5))
+    assert.is_true(leftSummary.Position.y > midCountdown.Position.y)
+    assert.is_true(rightTimes.Position.y > midCountdown.Position.y)
     assert.is_true(env.byName.img_respawnProgressBg.Position.y > env.byName.panel_pauseLockBanner.Position.y)
 
     local coinBtn = env.byName["btn_shop_" .. Config.GOODS_ID.COIN_RESPAWN]
@@ -1023,8 +1022,8 @@ describe("blade100 client UiRespawnShopView", function()
     assert.are.equal("EUIImage", keepBtn.ClassName)
     assert.are.equal(UiStyle.STYLE.RESPAWN_CTA_BLUE_BG_COLOR.r, coinBtn.Color.r)
     assert.are.equal(UiStyle.STYLE.RESPAWN_CTA_GOLD_BG_COLOR.r, keepBtn.Color.r)
-    assert.is_true(coinBtn.Position.x < keepBtn.Position.x)
-    assert.is_true(keepBtn.Size.x > coinBtn.Size.x)
+    assert.is_true(coinBtn.Position.y > keepBtn.Position.y)
+    assert.is_near(coinBtn.Size.x, keepBtn.Size.x, 1e-6)
     assert.are.equal("立即复活", env.byName.label_coinCardTitle.Text)
 
     env.reset_writes()

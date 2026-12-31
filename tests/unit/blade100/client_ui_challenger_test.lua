@@ -862,7 +862,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.are.equal("初始：Lv.0 2.0/12.0m", baseCards[Config.GOODS_ID.PERM_LEN].totalLabel.Text)
     assert.are.equal("初始：Lv.0 100%/300%", baseCards[Config.GOODS_ID.PERM_MOVE].totalLabel.Text)
     assert.are.equal("初始：Lv.0 500/2500", baseCards[Config.GOODS_ID.PERM_HP].totalLabel.Text)
-    assert.are.equal("本局战绩：0 击杀 · Lv.0 · 2 把刀", shop.nodes.summaryLabel.Text)
+    assert.are.equal("0 击杀", shop.nodes.summaryLabel.Text)
 
     shop:UpdateRespawn({
       visible = true,
