@@ -4,6 +4,11 @@
 - 仓库 CLI 与测试（Windows 仓库根）：`lua tools/cli.lua --help`、`lua tools/cli.lua test fast` / `full`。
 - 机械契约检查见 `tests/native/repo_contracts_test.lua`。
 
+## CI 门禁
+
+普通代码 PR 跑 `luac -p`、`luacheck . --no-color --codes` 和部署、同步传输回归。仅改 Markdown 或 `docs/` 时沿用路径豁免。
+为 PR 添加 `ci-full` 标签，或在 Actions 的 `test` 选择分支手动运行全量。主线代码推送及每天 18:13 UTC 也跑 `lua tools/cli.lua test full --compact`。夜间失败只报告，不阻塞发布。
+
 ## Agent skills
 
 ### Issue tracker
