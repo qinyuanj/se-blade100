@@ -66,7 +66,7 @@ local EMPTY_RUN_STATS = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }
 local SHOP_ITEM_META = {
   [GOODS_ID.PERM_LV] = {
     title   = "刀具等级",
-    effect  = "刀攻永久+10",
+    effect  = string.format("刀攻永久+%d", to_int(Config.STEP_BLADE_DUR)),
     permKey = "lv",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_LV],
@@ -76,7 +76,7 @@ local SHOP_ITEM_META = {
   },
   [GOODS_ID.PERM_CNT] = {
     title   = "刀数上限",
-    effect  = "刀数永久+1",
+    effect  = string.format("刀数永久+%d", 1),
     permKey = "cnt",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_CNT],
@@ -86,7 +86,7 @@ local SHOP_ITEM_META = {
   },
   [GOODS_ID.PERM_SPD] = {
     title   = "转速",
-    effect  = "转速永久+15°/s",
+    effect  = string.format("转速永久+%d°/s", to_int(Config.STEP_BLADE_SPEED_DEG)),
     permKey = "spd",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_SPD],
@@ -96,7 +96,7 @@ local SHOP_ITEM_META = {
   },
   [GOODS_ID.PERM_LEN] = {
     title   = "刀长",
-    effect  = "刀长永久+0.5m",
+    effect  = string.format("刀长永久+%.1fm", Config.STEP_BLADE_LENGTH),
     permKey = "len",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_LEN],
@@ -106,7 +106,7 @@ local SHOP_ITEM_META = {
   },
   [GOODS_ID.PERM_MOVE] = {
     title   = "移速",
-    effect  = "移速永久+10%",
+    effect  = string.format("移速永久+%d%%", STEP_MOVE_PCT_DISPLAY),
     permKey = "move",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_MOVE],
@@ -117,7 +117,7 @@ local SHOP_ITEM_META = {
   },
   [GOODS_ID.PERM_HP] = {
     title   = "生命上限",
-    effect  = "生命永久+100",
+    effect  = string.format("生命永久+%d", to_int(Config.STEP_MAX_HEALTH)),
     permKey = "hp",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_HP],
@@ -164,13 +164,11 @@ local function compute_item_benefit(goodsId, meta, perm, charms, respawnCount, b
 
   local beforeValue, afterValue, changeText
   if meta.isCharm then
-		local minRemain = tonumber(Config.RESPAWN_CHARM_INSTANT_MIN) or 0.5
-		local reduction = tonumber(Config.RESPAWN_CHARM_REDUCTION) or 5
-		beforeValue = math.max(0, tonumber(waitRemain) or Stats.respawn_wait_seconds(respawnCount, cur))
-		afterValue = math.min(beforeValue, math.max(minRemain, beforeValue - reduction))
-		if isCapped then
-			afterValue = beforeValue
-		end
+    beforeValue = math.max(0, tonumber(waitRemain) or Stats.respawn_wait_seconds(respawnCount, cur))
+    afterValue = math.min(beforeValue, Config.compute_charm_reduced_wait(beforeValue, 1))
+    if isCapped then
+      afterValue = beforeValue
+    end
     changeText = compute_change_text(meta, beforeValue, afterValue)
   else
     local basePerm = Stats.copy_stats(perm, Config.MAX_PERM_STEPS)
@@ -290,7 +288,7 @@ function UiRespawnShopView.new()
   self._lastHudStats = nil
   self._lastRespawnState = nil
   self._detailGoodsId = nil
-  self.detailGoodsId = nil
+  self._purchasePromptGoodsId = nil
   self._shopContext = nil
   return self
 end
@@ -987,18 +985,25 @@ local function try_cancel_pause(self, isExplicit)
   if not is_pause_active(self) then
     return
   end
-  if not isExplicit then
-    if self:IsDetailOpen() and not self._paymentPromptActive then
+  if isExplicit then
+    self._paymentPromptActive = false
+    self._purchasePromptGoodsId = nil
+    self:CloseDetail()
+  elseif self:IsDetailOpen() then
+    if not self._paymentPromptActive or self._autoCancelSent then
       return
     end
+    self._autoCancelSent = true
+    self._paymentPromptActive = false
+    self._purchasePromptGoodsId = nil
+    self:CloseDetail()
+  else
     if self._autoCancelSent then
       return
     end
     self._autoCancelSent = true
-  else
-    self:CloseDetail()
+    self._paymentPromptActive = false
   end
-  self._paymentPromptActive = false
   if self.ctx and self.ctx.onCancelPause then
     self.ctx.onCancelPause()
   end
@@ -1069,7 +1074,6 @@ local function set_detail_goods(self, goodsId)
   end
   local prev = self._detailGoodsId
   self._detailGoodsId = goodsId
-  self.detailGoodsId = goodsId
   if self.nodes and self.nodes.detailPanel then
     set_dirty(self.cache, "detailVisible", goodsId ~= nil, self.nodes.detailPanel, "Visible")
     set_dirty(self.cache, "detailTouch", goodsId ~= nil, self.nodes.detailPanel, "TouchEnabled")
@@ -1083,7 +1087,9 @@ local function set_detail_goods(self, goodsId)
   end
   if goodsId == nil then
     self._paymentPromptActive = false
+    self._purchasePromptGoodsId = nil
   end
+  self._lastPauseMode = nil
   if goodsId ~= nil then
     refresh_detail(self)
   end
@@ -1095,6 +1101,11 @@ local function build_view(self, ctx)
   self.ctx = ctx
   self.nodes = { shopCards = {} }
   self.cache = { shop = {} }
+  self._lastCdDisplaySec = nil
+  self._lastCdPaused = nil
+  self._lastCdTotal = nil
+  self._lastPauseTenths = nil
+  self._lastPauseMode = nil
   self._layoutCache = {}
   self.conns = {}
 
@@ -1781,6 +1792,9 @@ local function build_view(self, ctx)
     SwallowTouchEnabled = false,
     LocalZOrder         = 30,
   })
+  bind_conn(self.conns, detailPanel.OnTouchBegan, function()
+    try_cancel_pause(self, false)
+  end)
   local detailBg = UiStyle.CreateImage(world, {
     parent       = detailPanel,
     name         = "panel_shopGoodsDetailBg",
@@ -1991,7 +2005,7 @@ local function build_view(self, ctx)
   self._detailCancelHandle = detailCancelHandle
   self._detailPriceHandle = detailPriceHandle
   self._detailGoodsId = nil
-  self.detailGoodsId = nil
+  self._purchasePromptGoodsId = nil
 
   self._api = api
   self._layout = layout
@@ -2019,12 +2033,10 @@ function UiRespawnShopView:OpenDetail(goodsId)
   end
   return set_detail_goods(self, goodsId)
 end
-UiRespawnShopView.open_detail = UiRespawnShopView.OpenDetail
 
 function UiRespawnShopView:CloseDetail()
   return set_detail_goods(self, nil)
 end
-UiRespawnShopView.close_detail = UiRespawnShopView.CloseDetail
 
 -- 只读详情状态查询：未打开为 nil，打开期间为当前商品 goodsId。
 function UiRespawnShopView:GetDetailGoodsId()
@@ -2060,12 +2072,12 @@ function UiRespawnShopView:ConfirmDetailPurchase()
   end
   if accepted ~= false then
     self._paymentPromptActive = true
+    self._purchasePromptGoodsId = goodsId
+    self._purchaseBaselineCharms = shopCtx.charms or tonumber(self._lastRespawnState and self._lastRespawnState.permRespawnCharmCount) or 0
+    local basePerm = shopCtx.perm or (self._lastRespawnState and self._lastRespawnState.permStats) or {}
+    self._purchaseBaselinePerm = meta and meta.permKey and tonumber(basePerm[meta.permKey]) or nil
   end
   return accepted ~= false
-end
-
-function UiRespawnShopView:confirm_detail_purchase()
-  return self:ConfirmDetailPurchase()
 end
 
 function UiRespawnShopView:Init(ctx)
@@ -2101,7 +2113,9 @@ function UiRespawnShopView:Destroy()
   self._lastIsPaused = nil
   self._lastPauseRemain = nil
   self._detailGoodsId = nil
-  self.detailGoodsId = nil
+  self._purchasePromptGoodsId = nil
+  self._purchaseBaselineCharms = nil
+  self._purchaseBaselinePerm = nil
   self._shopContext = nil
   self._detailPrevHandle = nil
   self._detailNextHandle = nil
@@ -2109,6 +2123,119 @@ function UiRespawnShopView:Destroy()
   self._detailConfirmHandle = nil
   self._detailCancelHandle = nil
   self._detailPriceHandle = nil
+end
+
+local function pause_banner_mode(self)
+  if self:IsDetailOpen() then
+    return self._paymentPromptActive and "prompt" or "detail"
+  end
+  return "pay"
+end
+
+local function refresh_countdown_widgets(self, rs)
+  local nodes, cache, api = self.nodes, self.cache, self._api
+  local remain = math.max(0.0, tonumber(rs.respawnRemain) or 0.0)
+  local total = math.max(0.0, tonumber(rs.respawnTotal) or 0.0)
+  local displaySec = to_int(rs.displaySeconds or ((remain > 1e-9) and math.ceil(remain - 1e-9) or 0))
+  local isPaused = (rs.isPaused == true)
+  local pauseRemain = math.max(0.0, tonumber(rs.pauseRemain) or 0.0)
+
+  if self._lastCdDisplaySec ~= displaySec then
+    self._lastCdDisplaySec = displaySec
+    set_dirty(cache, "cdText", string.format("%ds", displaySec), nodes.countdownLabel, "Text")
+    set_dirty(cache, "autoText", string.format("跳过 %ds 等待 · 局内成长与道具清零", displaySec), nodes.autoRespawnLabel, "Text")
+  end
+  set_dirty_color(
+    cache,
+    "cdColor",
+    isPaused and STYLE.RESPAWN_CD_PAUSED_COLOR or STYLE.RESPAWN_CD_NORMAL_COLOR,
+    isPaused and "paused" or "normal",
+    nodes.countdownLabel,
+    "TextColor",
+    api
+  )
+
+  if isPaused ~= self._lastCdPaused or total ~= self._lastCdTotal then
+    self._lastCdPaused = isPaused
+    self._lastCdTotal = total
+    local cdSubText
+    if isPaused then
+      cdSubText = "倒计时已冻结"
+    elseif total > 0 then
+      cdSubText = string.format("后免费复活（总 %ss）", format_wait_seconds(total))
+    else
+      cdSubText = "后免费复活"
+    end
+    set_dirty(cache, "cdSubText", cdSubText, nodes.countdownSubLabel, "Text")
+  end
+
+  local pct = (total > 0) and clamp((remain / total) * 100, 0, 100) or 0
+  local roundedPct = math.floor(pct * 2 + 0.5) * 0.5
+  set_dirty(cache, "progressPct", roundedPct, nodes.progressBar, "Percent")
+  set_dirty_color(
+    cache,
+    "progressColor",
+    isPaused and STYLE.RESPAWN_PROGRESS_PAUSED_COLOR or STYLE.HP_FILL_COLOR,
+    isPaused and "paused" or "normal",
+    nodes.progressBar,
+    "Color",
+    api
+  )
+
+  set_dirty(cache, "isPaused", isPaused, nodes.pauseBanner, "Visible")
+  set_dirty(cache, "pauseBannerTouch", isPaused, nodes.pauseBanner, "TouchEnabled")
+  local pauseTenths = math.floor(pauseRemain * 10 + 0.5)
+  local pauseMode = pause_banner_mode(self)
+  if isPaused and (pauseTenths ~= self._lastPauseTenths or pauseMode ~= self._lastPauseMode) then
+    self._lastPauseTenths = pauseTenths
+    self._lastPauseMode = pauseMode
+    local pauseText
+    if pauseMode == "detail" then
+      pauseText = string.format("详情浏览已暂停（%.1fs）· 关闭详情恢复倒计时", pauseRemain)
+    elseif pauseMode == "prompt" then
+      pauseText = string.format("支付已暂停（%.1fs）· 弹窗关闭后点面板空白或取消恢复", pauseRemain)
+    else
+      pauseText = string.format("支付中已暂停（%.1fs）· 已取消请点任意处恢复", pauseRemain)
+    end
+    set_dirty(cache, "pauseText", pauseText, nodes.pauseLockLabel, "Text")
+  end
+  if isPaused then
+    set_dirty_disabled(cache, "cancelDisabled", false, nodes.cancelPauseHandle)
+  end
+end
+
+local function refresh_charm_detail_wait(self, remain)
+  if self._detailGoodsId ~= GOODS_ID.RESPAWN_CHARM then
+    return
+  end
+  local meta = SHOP_ITEM_META[GOODS_ID.RESPAWN_CHARM]
+  local beforeValue = math.max(0.0, tonumber(remain) or 0.0)
+  local afterValue = math.min(beforeValue, Config.compute_charm_reduced_wait(beforeValue, 1))
+  if self._shopContext then
+    self._shopContext.remain = beforeValue
+  end
+  set_dirty(self.cache, "detailBeforeText", "购买前 复活等待 " .. format_wait_with_unit(beforeValue), self.nodes.detailBefore, "Text")
+  local afterText = (self._shopContext and self._shopContext.charms or 0) >= meta.cap
+    and "购买后 MAX"
+    or ("购买后 复活等待 " .. format_wait_with_unit(afterValue))
+  set_dirty(self.cache, "detailAfterText", afterText, self.nodes.detailAfter, "Text")
+end
+
+function UiRespawnShopView:UpdateRespawnTick(respawnState, hudStats)
+  self._lastRespawnState = respawnState
+  if hudStats ~= nil then
+    self._lastHudStats = hudStats
+  end
+  if not self.nodes or type(respawnState) ~= "table" or respawnState.visible ~= true then
+    return
+  end
+  local rs = respawnState
+  refresh_countdown_widgets(self, rs)
+  local remain = math.max(0.0, tonumber(rs.respawnRemain) or 0.0)
+  if self._shopContext then
+    self._shopContext.remain = remain
+  end
+  refresh_charm_detail_wait(self, remain)
 end
 
 function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
@@ -2155,8 +2282,6 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
 
   local hud = hudStats or rs.hudStats or self._lastHudStats or {}
   local remain = math.max(0.0, tonumber(rs.respawnRemain) or 0.0)
-  local total = math.max(0.0, tonumber(rs.respawnTotal) or 0.0)
-  local displaySec = to_int(rs.displaySeconds or ((remain > 1e-9) and math.ceil(remain - 1e-9) or 0))
   local respawnCount = to_int(rs.respawnCount)
   local charms = to_int(clamp(tonumber(rs.permRespawnCharmCount) or 0, 0, Config.MAX_RESPAWN_CHARMS))
   local isPaused = (rs.isPaused == true)
@@ -2177,6 +2302,19 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     set_detail_goods(self, nil)
   end
   local perm = rs.permStats or hud.permStats or {}
+  local pendingPurchase = self._purchasePromptGoodsId
+  if pendingPurchase ~= nil and self._detailGoodsId ~= nil then
+    local meta = SHOP_ITEM_META[pendingPurchase]
+    local purchased = false
+    if meta and meta.isCharm then
+      purchased = charms > (self._purchaseBaselineCharms or charms)
+    elseif meta and meta.permKey and self._purchaseBaselinePerm ~= nil then
+      purchased = (tonumber(perm[meta.permKey]) or 0) > self._purchaseBaselinePerm
+    end
+    if purchased or not isDead then
+      set_detail_goods(self, nil)
+    end
+  end
   local run = read_run_stats(hud, rs)
 
   local preDeathKillStreak
@@ -2210,40 +2348,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     end
   end
 
-  local cdText = string.format("%ds", displaySec)
-  set_dirty(cache, "cdText", cdText, nodes.countdownLabel, "Text")
-  set_dirty_color(
-    cache,
-    "cdColor",
-    isPaused and STYLE.RESPAWN_CD_PAUSED_COLOR or STYLE.RESPAWN_CD_NORMAL_COLOR,
-    isPaused and "paused" or "normal",
-    nodes.countdownLabel,
-    "TextColor",
-    api
-  )
-
-  local cdSubText
-  if isPaused then
-    cdSubText = "倒计时已冻结"
-  elseif total > 0 then
-    cdSubText = string.format("后免费复活（总 %ss）", format_wait_seconds(total))
-  else
-    cdSubText = "后免费复活"
-  end
-  set_dirty(cache, "cdSubText", cdSubText, nodes.countdownSubLabel, "Text")
-
-  local pct = (total > 0) and clamp((remain / total) * 100, 0, 100) or 0
-  local roundedPct = math.floor(pct * 2 + 0.5) * 0.5
-  set_dirty(cache, "progressPct", roundedPct, nodes.progressBar, "Percent")
-  set_dirty_color(
-    cache,
-    "progressColor",
-    isPaused and STYLE.RESPAWN_PROGRESS_PAUSED_COLOR or STYLE.HP_FILL_COLOR,
-    isPaused and "paused" or "normal",
-    nodes.progressBar,
-    "Color",
-    api
-  )
+  refresh_countdown_widgets(self, rs)
 
   local killCnt = math.max(to_int(rs.killCount), to_int(hud.killCount))
   local summaryText = string.format("%d 击杀", killCnt)
@@ -2253,14 +2358,6 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
 
   local timesText = string.format("本局已复活 %d 次", respawnCount)
   set_dirty(cache, "timesText", timesText, nodes.respawnTimesLabel, "Text")
-
-  set_dirty(cache, "isPaused", isPaused, nodes.pauseBanner, "Visible")
-  set_dirty(cache, "pauseBannerTouch", isPaused, nodes.pauseBanner, "TouchEnabled")
-  if isPaused then
-    local pauseText = string.format("支付中已暂停（%.1fs）· 已取消请点任意处恢复", pauseRemain)
-    set_dirty(cache, "pauseText", pauseText, nodes.pauseLockLabel, "Text")
-    set_dirty_disabled(cache, "cancelDisabled", false, nodes.cancelPauseHandle)
-  end
 
   local heldKey = hud.heldItem or (type(rs.preDeathStats) == "table" and rs.preDeathStats.heldItem) or ""
   local heldMeta = (heldKey ~= "") and UiStyle.HELD_ITEM_META[heldKey] or nil
@@ -2303,12 +2400,6 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     keepDescText = "100% 保留局内成长与道具 · 满血满刀立即重返（本局暂无损失）"
   end
   set_dirty(cache, "keepDescText", keepDescText, nodes.keepDescLabel, "Text")
-
-  local autoText = string.format(
-    "跳过 %ds 等待 · 局内成长与道具清零",
-    displaySec
-  )
-  set_dirty(cache, "autoText", autoText, nodes.autoRespawnLabel, "Text")
 
   local items = rs.shopItems or Protocol.build_shop_items(perm, charms, isDead)
   local byId = {}

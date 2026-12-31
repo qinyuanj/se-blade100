@@ -165,4 +165,36 @@ describe("issue 236 评审修复：画幅布局与主题配色", function()
       assert.is_near(1.0, btn.Scale.x, 1e-6, prefix .. " 松开恢复")
     end
   end)
+
+  it("高7 属性详情在无关计时字段变化时不重复算值与查询报价", function()
+    local fx = RelayoutEnv.make_relayout_env({
+      sw = 1920,
+      sh = 1080,
+      localUserId = "p1",
+      commodityService = {
+        GetGoodsInfo = function()
+          return { Price = { [RelayoutEnv.CURRENCY_TYPE.GOLD] = 100 } }
+        end,
+      },
+    })
+    local client = ClientInit.Init({ env = fx.env })
+    local hudView = client.views.hud
+    local baseStats = { permStats = { len = 2 }, runStats = {}, canUseExpand = true }
+    hudView:UpdateHud(baseStats, nil, 100.0)
+    fx.byName.btn_statPlus_len.OnClicked:Fire("p1")
+    assert.is_true(fx.byName.panel_statDetail.Visible)
+    local priceHandle = hudView._stats._detailPriceHandle
+    assert.is_not_nil(priceHandle.quote)
+    local refreshCount = 0
+    local origRefresh = hudView._stats._refresh_detail
+    hudView._stats._refresh_detail = function(selfView, ...)
+      refreshCount = refreshCount + 1
+      return origRefresh(selfView, ...)
+    end
+    for i = 1, 5 do
+      hudView:UpdateHud({ permStats = { len = 2 }, runStats = {}, serverTime = 100.0 + i * 0.1, health = 500 - i }, nil, 100.0 + i * 0.1)
+    end
+    hudView._stats._refresh_detail = origRefresh
+    assert.are.equal(0, refreshCount, "属性与报价未变时无关计时刷新不触发全量详情重算")
+  end)
 end)

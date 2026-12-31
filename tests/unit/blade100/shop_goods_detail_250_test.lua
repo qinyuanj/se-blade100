@@ -259,7 +259,7 @@ describe("issue-250 复活商城强化卡、减时卡与商品详情", function(
     assert.is_true(fx.byName.panel_shopGoodsDetail.Visible, "click card opens detail")
     assert.is_true(fx.byName.panel_shopGoodsDetail.TouchEnabled, "open detail accepts touch")
     assert.are.equal(GOODS_ID.PERM_CNT, respawnView:GetDetailGoodsId())
-    assert.are.equal(GOODS_ID.PERM_CNT, respawnView.detailGoodsId)
+    assert.are.equal(GOODS_ID.PERM_CNT, respawnView:GetDetailGoodsId())
     assert.are.equal(0, #h.paymentPrompts, "open detail must not prompt payment")
     local openedSnap = h.rt:get_player_snapshot("hero")
     assert.is_true(openedSnap.respawnPaused, "opening detail pauses countdown")
@@ -288,7 +288,7 @@ describe("issue-250 复活商城强化卡、减时卡与商品详情", function(
     assert.is_false(fx.byName.panel_shopGoodsDetail.Visible, "cancel closes detail")
     assert.is_false(fx.byName.panel_shopGoodsDetail.TouchEnabled)
     assert.is_nil(respawnView:GetDetailGoodsId())
-    assert.is_nil(respawnView.detailGoodsId)
+    assert.is_nil(respawnView:GetDetailGoodsId())
     assert.is_false(detailEvents[#detailEvents], "close notifies nil to detail listener")
     assert.is_false(h.rt:get_player_snapshot("hero").respawnPaused, "cancel detail resumes countdown")
     local remainAfterCancel = h.rt:get_player_snapshot("hero").respawnRemain
@@ -338,7 +338,9 @@ describe("issue-250 复活商城强化卡、减时卡与商品详情", function(
     h.pump()
     assert.are.equal("600 → 700", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_HP].Text)
     assert.are.equal("已购 1/20", fx.byName["label_shopPreDeath_" .. GOODS_ID.PERM_HP].Text)
-    assert.is_true(fx.byName.panel_shopGoodsDetail.Visible, "detail refreshes from server save")
+    assert.is_false(fx.byName.panel_shopGoodsDetail.Visible, "普通购买成功同步关闭详情")
+    view:OpenDetail(GOODS_ID.PERM_HP)
+    assert.is_true(fx.byName.panel_shopGoodsDetail.Visible)
     assert.are.equal("已购 1/20", fx.byName.label_shopDetailCap.Text)
     assert.are.equal("购买前 生命上限 600", fx.byName.label_shopDetailBefore.Text)
     assert.are.equal("购买后 生命上限 700", fx.byName.label_shopDetailAfter.Text)
@@ -387,7 +389,9 @@ describe("issue-250 复活商城强化卡、减时卡与商品详情", function(
     assert.is_false(fx.byName["img_priceIcon_" .. GOODS_ID.PERM_LV].Visible)
     assert.is_false(fx.byName["label_priceAmount_" .. GOODS_ID.PERM_LV].Visible)
 
-    assert.is_true(fx.byName.panel_shopGoodsDetail.Visible, "detail stays open and updates after reaching cap")
+    assert.is_false(fx.byName.panel_shopGoodsDetail.Visible, "购买至封顶同步关闭详情")
+    h.client.views.respawn:OpenDetail(GOODS_ID.PERM_LV)
+    assert.is_true(fx.byName.panel_shopGoodsDetail.Visible)
     assert.matches("MAX", fx.byName.label_shopDetailCap.Text)
     assert.are.equal("MAX", fx.byName.label_shopDetailConfirm.Text)
     assert.is_false(fx.byName.img_shopDetailPriceIcon.Visible)
@@ -404,7 +408,13 @@ describe("issue-250 复活商城强化卡、减时卡与商品详情", function(
   it("六种画幅下卡片、详情和控件热区避让原生栏且互不重叠，原地重排零新建零查找并保留详情与倒计时状态", function()
     local h = make_shop_harness()
     h.set_price(GOODS_ID.KEEP_RESPAWN, CURRENCY_TYPE.GALLERY, 100)
-    h.set_price(GOODS_ID.PERM_LEN, CURRENCY_TYPE.GOLD, 1280)
+    for _, gid in ipairs({
+      GOODS_ID.PERM_LV, GOODS_ID.PERM_CNT, GOODS_ID.PERM_LEN,
+      GOODS_ID.PERM_SPD, GOODS_ID.PERM_MOVE, GOODS_ID.PERM_HP,
+      GOODS_ID.RESPAWN_CHARM,
+    }) do
+      h.set_price(gid, CURRENCY_TYPE.GOLD, 1280)
+    end
     h.kill_hero()
     local fx = h.fx
     local view = h.client.views.respawn
@@ -486,6 +496,7 @@ describe("issue-250 复活商城强化卡、减时卡与商品详情", function(
       local confirmRect = compute_screen_rect(fx.byName.btn_shopDetailConfirm, fx.rootNode)
       local confirmLabelRect = compute_screen_rect(fx.byName.label_shopDetailConfirm, fx.rootNode)
       assert_inside(confirmLabelRect, confirmRect, tag .. " confirm label inside")
+      assert.is_true(fx.byName.img_shopDetailPriceIcon.Visible, tag .. " 有报价商品详情价格图标应可见")
       if fx.byName.img_shopDetailPriceIcon.Visible then
         local pIconRect = compute_screen_rect(fx.byName.img_shopDetailPriceIcon, fx.rootNode)
         local pAmtRect = compute_screen_rect(fx.byName.label_shopDetailPriceAmount, fx.rootNode)

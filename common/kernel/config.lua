@@ -456,6 +456,14 @@ function Config.spawn_protected_duration(player)
   return Config.SPAWN_PROTECTED_DURATION
 end
 
+function Config.compute_charm_reduced_wait(before, add)
+  local b = math.max(0.0, tonumber(before) or 0.0)
+  local n = tonumber(add) or 0.0
+  local minRemain = tonumber(Config.RESPAWN_CHARM_INSTANT_MIN) or 0.5
+  local reduction = tonumber(Config.RESPAWN_CHARM_REDUCTION) or 5.0
+  return math.max(minRemain, b - n * reduction)
+end
+
 Config.INTENT_KIND = {
   USE_HELD_ITEM = "UseHeldItem",
   USE_BLADE_SKILL = "UseBladeSkill",

@@ -370,16 +370,22 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
       safe_view_call("HudView", hudView.UpdateMiniBoard, hudView, leader, boards, uid)
     end))
 
+    local lastTickVal, lastRsRef, lastMemoRef = nil, nil, nil
     s:call(spoke.Effect.new("RespawnPanelSync", function(es)
       local rs = es:d(signals.respawnState)
-      es:d(signals.respawnTick)
+      local tickVal = es:d(signals.respawnTick)
       if rs == nil then
+        lastTickVal, lastRsRef, lastMemoRef = nil, nil, nil
         return
       end
-      if rs.visible then
-        es:d(signals.respawnHudMemo)
+      local memo = rs.visible and es:d(signals.respawnHudMemo) or nil
+      local tickOnly = (tickVal ~= lastTickVal) and (rs == lastRsRef) and (memo == lastMemoRef)
+      lastTickVal, lastRsRef, lastMemoRef = tickVal, rs, memo
+      if tickOnly then
+        safe_view_call("RespawnView", respawnView.UpdateRespawnTick, respawnView, rs, signals.hudStats:now())
+      else
+        safe_view_call("RespawnView", respawnView.UpdateRespawn, respawnView, rs, signals.hudStats:now())
       end
-      safe_view_call("RespawnView", respawnView.UpdateRespawn, respawnView, rs, signals.hudStats:now())
     end))
 
     s:call(spoke.Effect.new("LeaderboardPanelSync", function(es)

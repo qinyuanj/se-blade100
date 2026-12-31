@@ -2305,9 +2305,16 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
 
     local calls = {}
     local origRespawn = renderer.views.respawn.UpdateRespawn
+    local origRespawnTick = renderer.views.respawn.UpdateRespawnTick
+    local fullCalls = 0
     renderer.views.respawn.UpdateRespawn = function(selfView, rs, hs)
+      fullCalls = fullCalls + 1
       calls[#calls + 1] = { rs = rs, hs = hs }
       return origRespawn(selfView, rs, hs)
+    end
+    renderer.views.respawn.UpdateRespawnTick = function(selfView, rs, hs)
+      calls[#calls + 1] = { rs = rs, hs = hs }
+      return origRespawnTick(selfView, rs, hs)
     end
 
     local NIL = {}
@@ -2419,9 +2426,11 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal(2, #calls, "减时卡数量变化须触发刷新")
 
     calls = {}
+    fullCalls = 0
     fx.set_time(100.2)
     fx.frameSignal:Fire()
     assert.are.equal(1, #calls)
+    assert.are.equal(0, fullCalls, "纯倒计时步进走轻量刷新不触发全量商城重绘")
     assert.are.equal(initialSnap, calls[1].rs)
     assert.is_near(9.8, initialSnap.respawnRemain, 1e-6)
     assert.is_near(9.8, calls[1].rs.respawnRemain, 1e-6)
@@ -2605,10 +2614,16 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       return origApply(selfView, layout)
     end
     local respawnUpdateCalls = 0
+    local respawnTickCalls = 0
     local origUpdate = renderer.views.respawn.UpdateRespawn
+    local origUpdateTick = renderer.views.respawn.UpdateRespawnTick
     renderer.views.respawn.UpdateRespawn = function(selfView, rs, hs)
       respawnUpdateCalls = respawnUpdateCalls + 1
       return origUpdate(selfView, rs, hs)
+    end
+    renderer.views.respawn.UpdateRespawnTick = function(selfView, rs, hs)
+      respawnTickCalls = respawnTickCalls + 1
+      return origUpdateTick(selfView, rs, hs)
     end
 
     devW, devH = 2402, 1080
@@ -2617,7 +2632,8 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
 
     assert.are.equal(1, respawnLayoutCalls, "同帧尺寸变化只触发一次重排")
     assert.is_near(9.8, remainSeenDuringLayout, 1e-6, "帧步进须在布局 Effect flush 前完成于同一批次")
-    assert.are.equal(1, respawnUpdateCalls)
+    assert.are.equal(1, respawnUpdateCalls + respawnTickCalls, "同帧视口变化与帧步进合并后仅刷新一次")
+    assert.are.equal(1, respawnTickCalls, "纯帧步进使用轻量倒计时刷新")
     assert.is_near(9.8, renderer.hud.signals.respawnState:now().respawnRemain, 1e-6)
   end)
 

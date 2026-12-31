@@ -13,6 +13,7 @@ local BASE_WALK_SPEED = Config.BASE_WALK_SPEED or 6.0
 local MAX_PERM_STEPS = Config.MAX_PERM_STEPS or 20
 local EMPTY_CAPS = {}
 local EMPTY_STATS = {}
+local STAT_KEYS = { "lv", "cnt", "spd", "len", "move", "hp" }
 
 local floor = math.floor
 local max = math.max
@@ -130,7 +131,30 @@ function HudStatsSection.new()
   self._lastHudStats = nil
   self._lastApi = nil
   self._layout = nil
+  self._detailSig = nil
+  self._detailQuoteAt = nil
   return self
+end
+
+local function detail_state_signature(hudStats, key)
+  local src = type(hudStats) == "table" and hudStats or EMPTY_STATS
+  local perm = type(src.permStats) == "table" and src.permStats or EMPTY_STATS
+  local run = type(src.runStats) == "table" and src.runStats or EMPTY_STATS
+  local meta = find_meta(key)
+  local permKey = meta and meta.permKey or key
+  local caps = type(src.permCaps) == "table" and src.permCaps or nil
+  local capFlag = caps and (caps[permKey] == true and 1 or 0) or -1
+  local parts = { tostring(key or "") }
+  for i = 1, #STAT_KEYS do
+    local k = STAT_KEYS[i]
+    parts[#parts + 1] = tostring(perm[k] or 0)
+  end
+  for i = 1, #STAT_KEYS do
+    local k = STAT_KEYS[i]
+    parts[#parts + 1] = tostring(run[k] or 0)
+  end
+  parts[#parts + 1] = tostring(capFlag)
+  return table.concat(parts, "|")
 end
 
 function HudStatsSection:init(opts)
@@ -843,6 +867,11 @@ function HudStatsSection:_refresh_detail(hudStats, api)
   if self._layout then
     self:_apply_detail_layout(self._layout, api or self._lastApi)
   end
+  self._detailSig = detail_state_signature(hudStats, key)
+  local serverTime = tonumber(hudStats and hudStats.serverTime)
+  if serverTime ~= nil then
+    self._detailQuoteAt = serverTime
+  end
 end
 
 function HudStatsSection:open_detail(key)
@@ -852,6 +881,8 @@ function HudStatsSection:open_detail(key)
   end
   self._detailKey = key
   self._detailCapped = false
+  self._detailSig = nil
+  self._detailQuoteAt = nil
   set_visible(self.cache, "statDetailVisible", self.nodes.panel_statDetail, true)
   self:_refresh_detail(self._lastHudStats, self._lastApi)
   return true
@@ -863,6 +894,7 @@ function HudStatsSection:close_detail()
   end
   self._detailKey = nil
   self._detailCapped = false
+  self._detailSig = nil
   set_visible(self.cache, "statDetailVisible", self.nodes.panel_statDetail, false)
   return true
 end
@@ -967,7 +999,26 @@ function HudStatsSection:update(hudStats, bladeLevel, bladeCount, hpMaxInt, api)
   end
 
   if self._detailKey ~= nil then
-    self:_refresh_detail(hudStats, api)
+    local sig = detail_state_signature(hudStats, self._detailKey)
+    if self._detailSig ~= sig then
+      self:_refresh_detail(hudStats, api)
+    else
+      local serverTime = tonumber(hudStats and hudStats.serverTime)
+      if serverTime ~= nil and (self._detailQuoteAt == nil or serverTime - self._detailQuoteAt >= 1.0) then
+        self._detailQuoteAt = serverTime
+        local meta = find_meta(self._detailKey)
+        local priceHandle = self._detailPriceHandle
+        local prevQuote = priceHandle.quote
+        local quote = (meta and not self._detailCapped) and self:_resolve_quote(meta.goodsId) or nil
+        priceHandle:update(quote, STYLE.ICE_SNOW_TEXT_COLOR)
+        local nextQuote = priceHandle.quote
+        local changed = (prevQuote == nil) ~= (nextQuote == nil)
+          or (prevQuote and nextQuote and (prevQuote.currency ~= nextQuote.currency or prevQuote.amount ~= nextQuote.amount))
+        if changed and self._layout then
+          self:_apply_detail_layout(self._layout, api or self._lastApi)
+        end
+      end
+    end
   end
 end
 

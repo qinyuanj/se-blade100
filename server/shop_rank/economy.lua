@@ -418,10 +418,7 @@ local function apply_respawn_charm_purchase(self, player, item, qty)
   local isDead = (player.state == Config.PLAYER_STATE.DEAD)
   if isDead then
     local before = math.max(0.0, player.respawnRemain or 0.0)
-    local reduced = math.max(
-      Config.RESPAWN_CHARM_INSTANT_MIN,
-      before - add * Config.RESPAWN_CHARM_REDUCTION
-    )
+    local reduced = Config.compute_charm_reduced_wait(before, add)
     player.respawnRemain = math.min(before, reduced)
     local elapsed = math.max(0.0, (player.respawnTotal or 0.0) - before)
     player.respawnTotal = elapsed + player.respawnRemain
