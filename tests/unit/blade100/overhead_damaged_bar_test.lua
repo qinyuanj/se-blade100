@@ -283,12 +283,14 @@ local function make_harness(opts)
     char.pos = { x = src.x or 0, y = src.y or 2, z = src.z or 0 }
     local healthVerKey = ATTRS.HEALTH_VER
     for k, v in pairs(src.attrs or {}) do
-      if k ~= healthVerKey and attrs[k] ~= v then
+      if k ~= healthVerKey and k ~= ATTRS.HEALTH and k ~= ATTRS.MAX_HEALTH and attrs[k] ~= v then
         char:SetAttribute(k, v)
       end
     end
     local healthVer = src.attrs and src.attrs[healthVerKey]
     if healthVer ~= nil and attrs[healthVerKey] ~= healthVer then
+      char:SetAttribute(ATTRS.HEALTH, src.attrs[ATTRS.HEALTH])
+      char:SetAttribute(ATTRS.MAX_HEALTH, src.attrs[ATTRS.MAX_HEALTH])
       char:SetAttribute(healthVerKey, healthVer)
     end
     char.Controller.MaxHealth = (src.controller and src.controller.maxHealth) or char.Controller.MaxHealth
