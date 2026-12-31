@@ -693,6 +693,7 @@ describe("blade100 held items & 5x5 state matrix", function()
 
     local started = driver.start_host()
     local player, char = driver.add_player("u1", "P1")
+    started.runtime:on_intent("u1", { kind = Config.INTENT_KIND.SKIP_TUTORIAL })
     started.host.world.upsert_ice_block("ice_1", "normal", 3, 2, -20, 30, 30)
     char.pos = { x = 0, y = 2, z = -20 }
     CombatTestHelpers.gm_give_item(started.runtime, "u1", Config.HELD_ITEM.TELEPORT)

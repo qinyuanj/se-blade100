@@ -214,6 +214,7 @@ local function commit_spawn_into_arena(ctx, player, now)
   player._lastSnapZ = nil
 
   player.state = Config.PLAYER_STATE.ALIVE
+  Tutorial.on_spawn(ctx, player, now, sx, sy, sz)
   return sx, sy, sz
 end
 
@@ -477,6 +478,7 @@ function SessionLifecycle.on_player_leave(ctx, userId, sessionToken)
   end
   ctx.leaderboardStore:flush_player(player, "leave", now)
   sync_player_archive_floor(ctx, player)
+  Tutorial.on_leave(ctx, player, now)
   ctx.economy:flush_player(player, ctx._storage)
   invalidate_session_token(ctx, userId, player._hostSession)
   SessionLifecycle.clear_respawn_timer(player)

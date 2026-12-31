@@ -940,6 +940,7 @@ describe("blade100 AI ice target scaling (R-063)", function()
     for i = 1, 8 do
       local id = "real_" .. i
       dummyRt:on_player_join(id, "Player" .. i)
+      dummyRt:on_intent(id, { kind = Config.INTENT_KIND.SKIP_TUTORIAL })
       dummyHost:set_player_position(id, -70.0 + (i - 1) * 18.0, 0.0, -70.0)
     end
     local eightTarget = Spawner.target_ice_count(8)
@@ -962,6 +963,7 @@ describe("blade100 AI ice target scaling (R-063)", function()
     local rt = Runtime.new(host.ports, { aiEnabled = false })
 
     rt:on_player_join("real_1", "Alice")
+    rt:on_intent("real_1", { kind = Config.INTENT_KIND.SKIP_TUTORIAL })
     for _ = 1, 29 do
       rt:spawn_bot({ tier = "standard", archetype = "farmer" })
     end
@@ -1450,6 +1452,7 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 2 })
 
     rt:on_player_join("real_shield", "ShieldHero")
+    rt:on_intent("real_shield", { kind = Config.INTENT_KIND.SKIP_TUTORIAL })
     local bot = rt:spawn_bot({ tier = "standard", archetype = "brawler" })
     for _ = 1, 155 do
       host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)

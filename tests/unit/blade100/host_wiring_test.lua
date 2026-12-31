@@ -128,7 +128,7 @@ describe("host SE 引擎适配连线", function()
         error("unexpected unitType: " .. tostring(u.unitType))
       end
     end
-    assert.are.equal(23, #renderUnits)
+    assert.are.equal(24, #renderUnits)
     assert.is_true(sawNormal and rareCount > 0)
     if Config.ICE_RARE_EFFECT_ID and Config.ICE_RARE_EFFECT_ID ~= "" then
       assert.are.equal(rareCount, #effectUnits)
@@ -441,6 +441,7 @@ describe("host SE 引擎适配连线", function()
     local excludedCountBefore = #excludedBefore
 
     local player, char = driver.add_player("uRay", "Ray")
+    session.runtime:on_intent("uRay", { kind = Config.INTENT_KIND.SKIP_TUTORIAL })
     world.raycast_static(2.0, 4.0, 2.0, 0.0, -2.0, 0.0)
     assert.are.equal(3, #paramsByCall)
     assert.are.equal(excludedCountBefore + 1, #paramsByCall[3].FilterDescendantsInstances)
