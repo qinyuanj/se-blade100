@@ -1488,6 +1488,8 @@ describe("blade100 client HudController step 增强", function()
         local isStatCellLabel = name:match("^label_statName_") ~= nil
           or name:match("^label_stat_") ~= nil
           or name:match("^label_statCap_") ~= nil
+          or name:match("^label_statPlus_") ~= nil
+          or name:match("^label_statDetail") ~= nil
         if node.Parent == env.byName.panel_hudCenter or name == "label_leaderTag" then
           local minimum = name == "label_hudMeta" and 9 or 14
           assert.is_true(node.FontSize >= minimum and node.FontSize <= node.Size.y, "环心字号不适配：" .. name)
@@ -1768,7 +1770,7 @@ describe("blade100 client UiRespawnShopView runtime truth", function()
     view:Destroy()
   end)
 
-  it("属性面板点击各属性格触发对应商品购买、支持按压反馈并在销毁时解绑", function()
+  it("属性行与加号热区独立：点行只查看不购买、点加号预览并确认购买，销毁时解绑", function()
     local env = make_mock_eui_env(1920, 1080)
     local hudView = UiHudView.new()
     local bought = {}
@@ -1788,23 +1790,36 @@ describe("blade100 client UiRespawnShopView runtime truth", function()
     for _, meta in ipairs(UiStyle.STAT_META) do
       local card = env.byName["panel_stat_" .. meta.key]
       local inner = env.byName["panel_stat_" .. meta.key .. "_inner"]
-      assert.is_true(card.TouchEnabled, "属性格须开启触摸: " .. meta.key)
-      assert.is_true(card.SwallowTouchEnabled)
+      local row = env.byName["btn_statRow_" .. meta.key]
+      local plus = env.byName["btn_statPlus_" .. meta.key]
+      assert.is_false(card.TouchEnabled, "属性格外框不承担热区: " .. meta.key)
       assert.is_false(inner.TouchEnabled)
-      card.OnTouchBegan:Fire("p1")
+      assert.is_true(row.TouchEnabled, "属性行须开启触摸: " .. meta.key)
+      assert.is_true(plus.TouchEnabled, "独立加号须开启触摸: " .. meta.key)
+      row.OnTouchBegan:Fire("p1")
       assert.are.equal(UiStyle.STYLE.PARCHMENT_INSET_COLOR.r, inner.Color.r)
-      card.OnTouchEnded:Fire("p1")
+      row.OnTouchEnded:Fire("p1")
       assert.are.equal(UiStyle.STYLE.PARCHMENT_BG_COLOR.r, inner.Color.r)
-      card.OnClicked:Fire("p1")
+      row.OnClicked:Fire("p1")
+      assert.is_false(env.byName.panel_statDetail.Visible)
     end
+    assert.are.equal(0, #bought, "点属性行不得购买")
 
-    assert.are.equal(#UiStyle.STAT_META, #bought)
     for idx, meta in ipairs(UiStyle.STAT_META) do
+      env.byName["btn_statPlus_" .. meta.key].OnClicked:Fire("p1")
+      assert.is_true(env.byName.panel_statDetail.Visible)
+      assert.are.equal(meta.icon, env.byName.img_statDetailIcon.Image)
+      assert.are.equal(idx - 1, #bought, "点加号只预览不直接购买")
+      env.byName.btn_statDetailConfirm.OnClicked:Fire("p1")
+      assert.are.equal(idx, #bought)
       assert.are.equal(meta.goodsId, bought[idx])
+      env.byName.btn_statDetailCancel.OnClicked:Fire("p1")
     end
 
     hudView:Destroy()
-    env.byName.panel_stat_lv.OnClicked:Fire("p1")
+    env.byName.btn_statRow_lv.OnClicked:Fire("p1")
+    env.byName.btn_statPlus_lv.OnClicked:Fire("p1")
+    env.byName.btn_statDetailConfirm.OnClicked:Fire("p1")
     assert.are.equal(#UiStyle.STAT_META, #bought)
   end)
 end)

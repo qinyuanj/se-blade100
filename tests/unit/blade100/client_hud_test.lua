@@ -524,21 +524,35 @@ describe("blade100 client visual tiers & HUD controller", function()
       permRespawnCharmCount = 0,
       caps = {},
     })
-    local panelStatHp = byName.panel_stat_hp
+    byName.btn_statsToggle.OnClicked:Fire(localPlayer)
+    assert.is_true(byName.panel_statsGrid.Visible)
     local panelStatHpInner = byName.panel_stat_hp_inner
+    local rowStatHp = byName.btn_statRow_hp
+    local plusStatHp = byName.btn_statPlus_hp
     local UiStyle = require("client.ui_kit.api").UiStyle
-    assert.is_true(panelStatHp.TouchEnabled)
-    panelStatHp.OnTouchBegan:Fire(localPlayer)
+    assert.is_true(rowStatHp.TouchEnabled)
+    assert.is_true(plusStatHp.TouchEnabled)
+    rowStatHp.OnTouchBegan:Fire(localPlayer)
     assert.are.equal(UiStyle.STYLE.PARCHMENT_INSET_COLOR.r, panelStatHpInner.Color.r)
-    panelStatHp.OnTouchEnded:Fire(localPlayer)
+    rowStatHp.OnTouchEnded:Fire(localPlayer)
     assert.are.equal(UiStyle.STYLE.PARCHMENT_BG_COLOR.r, panelStatHpInner.Color.r)
-    panelStatHp.OnClicked:Fire(localPlayer)
+    rowStatHp.OnClicked:Fire(localPlayer)
+    assert.are.equal(2, #purchasePanels)
+    assert.is_false(byName.panel_statDetail.Visible)
+    plusStatHp.OnClicked:Fire(localPlayer)
+    assert.is_true(byName.panel_statDetail.Visible)
+    assert.are.equal(2, #purchasePanels)
+    byName.btn_statDetailConfirm.OnClicked:Fire(localPlayer)
     assert.are.equal(3, #purchasePanels)
     assert.are.equal(Config.GOODS_ID.PERM_HP, purchasePanels[3].goodsId)
+    byName.btn_statDetailCancel.OnClicked:Fire(localPlayer)
 
-    byName.panel_stat_lv.OnClicked:Fire(localPlayer)
+    assert.are.equal("MAX", byName.label_statPlus_lv.Text)
+    byName.btn_statPlus_lv.OnClicked:Fire(localPlayer)
     assert.are.equal(3, #purchasePanels)
-    assert.are.equal("已达购买上限，无法重复购买", byName.label_whiteTip.Text)
+    assert.is_false(byName.panel_statDetail.Visible)
+    byName.btn_statsToggle.OnClicked:Fire(localPlayer)
+    assert.is_false(byName.panel_statsGrid.Visible)
 
     serverTime = 14.1
     frameSignal:Fire()

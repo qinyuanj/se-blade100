@@ -105,6 +105,12 @@ function UiHudView:Init(ctx)
     parent   = panelCombatHud,
     api      = api,
     layout   = layout,
+    getGoodsQuote = function(goodsId)
+      if self.ctx and self.ctx.getGoodsQuote then
+        return self.ctx.getGoodsQuote(goodsId)
+      end
+      return nil
+    end,
     onToggle = function()
       self:ToggleStatsExpanded()
     end,
