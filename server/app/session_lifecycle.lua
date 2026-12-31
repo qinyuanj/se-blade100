@@ -12,6 +12,59 @@ local SessionLifecycle = {}
 local copy_stats = Stats.copy_stats
 local TIME_EPS = 1e-9
 
+local function sync_player_archive_floor(ctx, player)
+  if not player or player.isDummy or player.isBot or player.permLoadFailed then
+    return false
+  end
+  if Config.is_virtual_user_id(player.userId) then
+    return false
+  end
+  local state = player.globalArchive
+  if type(state) ~= "table" then
+    return false
+  end
+  local floorRec = player.archiveFloor
+  if type(floorRec) ~= "table" then
+    floorRec = { kill = 0, respawn = 0 }
+    player.archiveFloor = floorRec
+  end
+  local baseline = player._baselineArchiveFloor
+  local raised = false
+  for _, kind in ipairs({ "kill", "respawn" }) do
+    local item = state[kind]
+    if type(item) == "table" and item.configured ~= false then
+      local candidate = floorRec[kind] or 0
+      if item.loaded then
+        local loadedTotal = (item.base or 0) + (item.delta or 0)
+        if loadedTotal > candidate then
+          candidate = loadedTotal
+        end
+      elseif (item.delta or 0) > 0 then
+        local deltaFloor = (floorRec[kind] or 0) + item.delta
+        if deltaFloor > candidate then
+          candidate = deltaFloor
+        end
+      end
+      if candidate > (floorRec[kind] or 0) then
+        floorRec[kind] = candidate
+      end
+      local baseVal = type(baseline) == "table" and (baseline[kind] or 0) or 0
+      if (floorRec[kind] or 0) > baseVal then
+        raised = true
+      end
+    end
+  end
+  if raised then
+    if type(baseline) == "table" then
+      baseline.kill = floorRec.kill or 0
+      baseline.respawn = floorRec.respawn or 0
+    end
+    ctx.economy:mark_dirty(player)
+    return true
+  end
+  return false
+end
+
 local function get_active_session_tokens(ctx)
   local tokens = ctx._activeSessionTokens
   if tokens == nil then
@@ -183,11 +236,14 @@ function SessionLifecycle.on_player_join(ctx, userId, name, sessionToken)
   activeTokens[userId] = joinToken
 
   local now = ctx._clock.now()
-  local permStats, permRespawnCharmCount, permDirty, loadOk = ctx.economy:load_player_perm(ctx._storage, userId)
+  local permStats, permRespawnCharmCount, permDirty, loadOk, archiveFloor =
+    ctx.economy:load_player_perm(ctx._storage, userId)
   if not is_session_token_current(ctx, userId, joinToken) or ctx.players[userId] ~= nil then
     invalidate_session_token(ctx, userId, joinToken)
     return false
   end
+  local initFloorKill = archiveFloor and archiveFloor.kill or 0
+  local initFloorRespawn = archiveFloor and archiveFloor.respawn or 0
   local player = {
     userId = userId,
     name = name or userId,
@@ -195,6 +251,14 @@ function SessionLifecycle.on_player_join(ctx, userId, name, sessionToken)
     state = Config.PLAYER_STATE.SPAWNING,
     permStats = permStats,
     permRespawnCharmCount = permRespawnCharmCount,
+    archiveFloor = {
+      kill = initFloorKill,
+      respawn = initFloorRespawn,
+    },
+    _baselineArchiveFloor = {
+      kill = initFloorKill,
+      respawn = initFloorRespawn,
+    },
     permDirty = permDirty == true,
     permLoadFailed = (loadOk == false),
     runStats = copy_stats(nil),
@@ -400,8 +464,9 @@ function SessionLifecycle.on_player_leave(ctx, userId, sessionToken)
     end
     return
   end
-  ctx.economy:flush_player(player, ctx._storage)
   ctx.leaderboardStore:flush_player(player, "leave", now)
+  sync_player_archive_floor(ctx, player)
+  ctx.economy:flush_player(player, ctx._storage)
   invalidate_session_token(ctx, userId, player._hostSession)
   SessionLifecycle.clear_respawn_timer(player)
   player.deathSnapshot = nil
@@ -684,8 +749,11 @@ end
 
 function SessionLifecycle.on_close(ctx)
   ctx.arena:clear_pending_kill_drops()
-  local ecoRes = ctx.economy:flush_all(ctx.players, ctx._storage)
   local boardRes = ctx.leaderboardStore:flush_dirty_batch(ctx.players, "close", ctx._clock.now(), true)
+  for _, player in pairs(ctx.players or {}) do
+    sync_player_archive_floor(ctx, player)
+  end
+  local ecoRes = ctx.economy:flush_all(ctx.players, ctx._storage)
   ctx.leaderboardStore:close()
   return {
     economy = ecoRes,

@@ -178,9 +178,13 @@ function HostTestEnv.create(opts)
   local archiveTable = opts.archiveTable or {}
   local archiveReadCalls = {}
   local archiveSetCalls = {}
+  local archiveByNameReadCalls = {}
+  local archiveByNameSetCalls = {}
   local archiveIdLookups = {}
   local archiveReadHandler = opts.archiveReadHandler
   local archiveWriteHandler = opts.archiveWriteHandler
+  local archiveByNameReadHandler = opts.archiveByNameReadHandler
+  local archiveByNameWriteHandler = opts.archiveByNameWriteHandler
   local archiveIdHandler = opts.archiveIdHandler
   local embedRanks = opts.embedRanks or {}
   local embedRankCalls = {}
@@ -188,12 +192,24 @@ function HostTestEnv.create(opts)
   local playerNames = opts.playerNames or {}
   local displayNameCalls = {}
   local displayNameHandler = opts.displayNameHandler
+  local analyticsEvents = {}
+  local analyticsHandler = opts.analyticsHandler
 
   local function archive_field_for(key)
     if key == archiveIds[Config.GLOBAL_ARCHIVE_NAMES.KILL] then
       return "kill"
     end
     if key == archiveIds[Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] then
+      return "respawn"
+    end
+    return nil
+  end
+
+  local function archive_field_for_name(name)
+    if name == Config.GLOBAL_ARCHIVE_NAMES.KILL then
+      return "kill"
+    end
+    if name == Config.GLOBAL_ARCHIVE_NAMES.RESPAWN then
       return "respawn"
     end
     return nil
@@ -258,6 +274,61 @@ function HostTestEnv.create(opts)
       end
       local field = archive_field_for(key)
       row[field or key] = value
+    end,
+    GetCustomArchiveByName = function(_, player, name)
+      local uid = extract_uid(player)
+      archiveByNameReadCalls[#archiveByNameReadCalls + 1] = { userId = uid, name = name }
+      if archiveByNameReadHandler then
+        return archiveByNameReadHandler(player, name)
+      end
+      if archiveReadHandler then
+        return archiveReadHandler(player, name)
+      end
+      local row = uid ~= nil and archiveTable[uid] or nil
+      if not row then
+        return nil
+      end
+      local field = archive_field_for_name(name)
+      if field then
+        return row[field]
+      end
+      return row[name]
+    end,
+    SetCustomArchiveByName = function(_, player, name, value)
+      local uid = extract_uid(player)
+      archiveByNameSetCalls[#archiveByNameSetCalls + 1] = { userId = uid, name = name, value = value }
+      if archiveByNameWriteHandler then
+        archiveByNameWriteHandler(player, name, value)
+      elseif archiveWriteHandler then
+        archiveWriteHandler(player, name, value)
+      end
+      if uid == nil then
+        return
+      end
+      local row = archiveTable[uid]
+      if not row then
+        row = {}
+        archiveTable[uid] = row
+      end
+      local field = archive_field_for_name(name)
+      row[field or name] = value
+    end,
+  }
+
+  local analyticsService = {
+    LogCustomEvent = function(_, player, eventName, value, customData)
+      local uid = extract_uid(player)
+      if analyticsHandler then
+        analyticsHandler(player, eventName, value, customData)
+      end
+      analyticsEvents[#analyticsEvents + 1] = {
+        player = player,
+        userId = uid,
+        eventName = eventName,
+        value = value,
+        customData = customData,
+        time = serverTime,
+      }
     end,
   }
 
@@ -425,6 +496,9 @@ function HostTestEnv.create(opts)
   if opts.enableRankService ~= false then
     services.RankService = rankService
   end
+  if opts.enableAnalyticsService ~= false then
+    services.AnalyticsService = analyticsService
+  end
 
   local permTable = opts.permTable or {}
   local storeSets = {}
@@ -555,14 +629,23 @@ function HostTestEnv.create(opts)
     archiveTable = archiveTable,
     archiveReadCalls = archiveReadCalls,
     archiveSetCalls = archiveSetCalls,
+    archiveByNameReadCalls = archiveByNameReadCalls,
+    archiveByNameSetCalls = archiveByNameSetCalls,
     archiveIdLookups = archiveIdLookups,
     embedRankCalls = embedRankCalls,
     displayNameCalls = displayNameCalls,
+    analyticsEvents = analyticsEvents,
     set_archive_read_handler = function(fn)
       archiveReadHandler = fn
     end,
     set_archive_write_handler = function(fn)
       archiveWriteHandler = fn
+    end,
+    set_archive_by_name_read_handler = function(fn)
+      archiveByNameReadHandler = fn
+    end,
+    set_archive_by_name_write_handler = function(fn)
+      archiveByNameWriteHandler = fn
     end,
     make_player = make_player,
     now = function()
@@ -575,6 +658,9 @@ function HostTestEnv.create(opts)
     end,
     set_online = function(player)
       playerById[player.UserId] = player
+    end,
+    set_offline = function(userId)
+      playerById[userId] = nil
     end,
     current_player = function(userId)
       return playerById[userId]

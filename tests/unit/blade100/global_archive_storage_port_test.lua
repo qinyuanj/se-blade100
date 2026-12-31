@@ -1441,4 +1441,132 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     assert.is_true(newDone.ok)
     assert.are.equal(102, driver.archiveTable.hero.kill)
   end)
+
+  it("离房回调前宿主在线表已移除玩家时仍能凭活跃会话令牌完成离房补写，离房结束后旧引用立即失效", function()
+    local _, driver = HostTestEnv.create({
+      archiveIds = {
+        [KILL_ARCHIVE_NAME] = 7701,
+        [RESPAWN_ARCHIVE_NAME] = 7702,
+      },
+      archiveTable = {
+        hero = { kill = 3, respawn = 1 },
+      },
+      permTable = {},
+    })
+    local started = driver.start_host({ aiEnabled = false })
+    local runtime = started.runtime
+    local storage = started.host.storage
+    local heroPlayer = driver.add_player("hero", "一只小飘飘")
+    local bot = runtime:spawn_bot({ tier = "novice", archetype = "farmer" })
+    assert.is_not_nil(bot)
+
+    runtime.leaderboardStore:on_kill(runtime.players.hero, runtime.players[bot.userId], driver.now())
+    assert.are.equal(1, runtime:get_player_snapshot("hero").dirtyKillDelta)
+
+    driver.set_offline("hero")
+    assert.is_nil(driver.current_player("hero"))
+    driver.playerRemoving:Fire(heroPlayer)
+
+    assert.are.equal(4, driver.archiveTable.hero.kill)
+    assert.are.equal(1, driver.archiveTable.hero.respawn)
+    assert.is_table(driver.permTable.hero)
+    assert.is_table(driver.permTable.hero.archiveFloor)
+    assert.are.equal(4, driver.permTable.hero.archiveFloor.kill)
+
+    local staleOk, staleEntries, staleErr = storage.save_player_archives(heroPlayer, { kill = 99, respawn = 99 })
+    assert.is_false(staleOk)
+    assert.is_nil(staleEntries)
+    assert.are.equal("invalid_player", staleErr)
+    assert.are.equal(4, driver.archiveTable.hero.kill)
+    started.stop()
+  end)
+
+  it("宿主玩家编号字符串与数字混用可正常解析，且非可挂起线程写永久强化经协程兜底落盘", function()
+    local yieldChecked = false
+    local _, driver = HostTestEnv.create({
+      archiveIds = {
+        [KILL_ARCHIVE_NAME] = 7701,
+        [RESPAWN_ARCHIVE_NAME] = 7702,
+      },
+      archiveTable = {
+        [10086] = { kill = 6, respawn = 2 },
+      },
+      permTable = {},
+    })
+    local rawSetAsync = driver.permDataStore.SetAsync
+    driver.permDataStore.SetAsync = function(ds, key, val)
+      assert.is_true(coroutine.isyieldable(), "DataStore SetAsync 应在可挂起协程内调用")
+      yieldChecked = true
+      return rawSetAsync(ds, key, val)
+    end
+    local rawGetByUid = driver.add_player
+    assert.is_function(rawGetByUid)
+
+    local started = driver.start_host({ aiEnabled = false })
+    local hostPlayer = driver.make_player(10086, "数字编号玩家")
+    driver.set_online(hostPlayer)
+    driver.set_offline(10086)
+    driver.register_external_player("10086", hostPlayer, hostPlayer.Character)
+
+    local runtimePlayer = started.runtime.players[10086]
+    assert.is_not_nil(runtimePlayer)
+    local loadOk, loadEntries = started.host.storage.load_player_archives(runtimePlayer)
+    assert.is_true(loadOk)
+    assert.are.equal(6, entry_value(loadEntries, "kill"))
+
+    driver.fire_goods_purchase(Config.GOODS_ID.PERM_LV, 1, hostPlayer)
+    hostPlayer.LoseClient:Fire()
+    assert.is_true(yieldChecked)
+    assert.is_table(driver.permTable["10086"])
+    assert.are.equal(1, driver.permTable["10086"].permStats.lv)
+    started.stop()
+  end)
+
+  it("宿主按编号读写自定义数据异常时自动回退按名称读写，未配置项仍跳过且上报服务端埋点", function()
+    local _, driver = HostTestEnv.create({
+      archiveIds = {
+        [KILL_ARCHIVE_NAME] = 7701,
+      },
+      archiveTable = {
+        hero = { kill = 8 },
+      },
+      archiveReadHandler = function()
+        error("GetCustomArchive by id failed")
+      end,
+      archiveWriteHandler = function()
+        error("SetCustomArchive by id failed")
+      end,
+      archiveByNameReadHandler = function(_, name)
+        if name == KILL_ARCHIVE_NAME then
+          return 8
+        end
+        return nil
+      end,
+      archiveByNameWriteHandler = function() end,
+    })
+    local started = driver.start_host({ aiEnabled = false })
+    driver.add_player("hero", "一只小飘飘")
+    local runtime = started.runtime
+    local runtimePlayer = runtime.players.hero
+    assert.is_not_nil(runtimePlayer)
+    assert.are.equal(1, #driver.archiveByNameReadCalls)
+    assert.are.equal(KILL_ARCHIVE_NAME, driver.archiveByNameReadCalls[1].name)
+
+    local bot = runtime:spawn_bot({ tier = "novice", archetype = "farmer" })
+    runtime.leaderboardStore:on_kill(runtimePlayer, runtime.players[bot.userId], driver.now())
+    local flushRes = runtime.leaderboardStore:flush_player(runtimePlayer, "close", driver.now())
+    assert.are.equal(1, flushRes.flushed)
+    assert.are.equal(1, #driver.archiveByNameSetCalls)
+    assert.are.equal(KILL_ARCHIVE_NAME, driver.archiveByNameSetCalls[1].name)
+    assert.are.equal(9, driver.archiveByNameSetCalls[1].value)
+    assert.are.equal(9, driver.archiveTable.hero.kill)
+    assert.is_true(#driver.analyticsEvents >= 2)
+    for _, ev in ipairs(driver.analyticsEvents) do
+      assert.are.equal("hero", ev.userId)
+      for k in pairs(ev.customData) do
+        assert.is_true(k == "CustomField01" or k == "CustomField02" or k == "CustomField03")
+      end
+    end
+    started.stop()
+  end)
 end)

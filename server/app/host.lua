@@ -10,6 +10,80 @@ local spoke = require("common.packages.spoke.api")
 
 local Host = {}
 
+local CUSTOM_EVENT_FIELD_KEYS = { "CustomField01", "CustomField02", "CustomField03" }
+local CUSTOM_EVENT_MAX_NAME_LEN = 50
+local CUSTOM_EVENT_MAX_STR_LEN = 200
+
+local function truncate_utf8_safe(str, maxBytes)
+  if #str <= maxBytes then
+    return str
+  end
+  local cut = maxBytes
+  while cut > 0 do
+    local b = string.byte(str, cut)
+    if b < 128 or b >= 192 then
+      break
+    end
+    cut = cut - 1
+  end
+  if cut <= 0 then
+    return string.sub(str, 1, maxBytes)
+  end
+  local lead = string.byte(str, cut)
+  local needed = 1
+  if lead >= 240 then
+    needed = 4
+  elseif lead >= 224 then
+    needed = 3
+  elseif lead >= 192 then
+    needed = 2
+  end
+  if cut + needed - 1 > maxBytes then
+    cut = cut - 1
+  end
+  if cut <= 0 then
+    return ""
+  end
+  return string.sub(str, 1, cut)
+end
+
+local function sanitize_custom_event_args(eventName, value, customData)
+  if type(eventName) ~= "string" or eventName == "" then
+    return nil
+  end
+  local cleanName = eventName:gsub("[^%w_]", "_")
+  if #cleanName > CUSTOM_EVENT_MAX_NAME_LEN then
+    cleanName = string.sub(cleanName, 1, CUSTOM_EVENT_MAX_NAME_LEN)
+  end
+  if cleanName == "" then
+    return nil
+  end
+  local cleanVal = 1.0
+  if value ~= nil then
+    if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then
+      return nil
+    end
+    cleanVal = value
+  end
+  local cleanData = {}
+  if type(customData) == "table" then
+    for i = 1, #CUSTOM_EVENT_FIELD_KEYS do
+      local k = CUSTOM_EVENT_FIELD_KEYS[i]
+      local v = customData[k]
+      local vt = type(v)
+      if vt == "string" then
+        local cleaned = v:gsub("[,\"\r\n]", "_")
+        cleanData[k] = truncate_utf8_safe(cleaned, CUSTOM_EVENT_MAX_STR_LEN)
+      elseif vt == "boolean" then
+        cleanData[k] = v
+      elseif vt == "number" and v == v and v > -math.huge and v < math.huge then
+        cleanData[k] = v
+      end
+    end
+  end
+  return cleanName, cleanVal, cleanData
+end
+
 local function player_session_key(userId)
   return type(userId) .. ":" .. tostring(userId)
 end
@@ -1242,6 +1316,43 @@ local function create_host_internal(rawEnv)
     return permStore, true
   end
 
+  local function get_service_safe(name)
+    local ok, service = pcall(function()
+      return g:GetService(name)
+    end)
+    if ok then
+      return service
+    end
+    return nil
+  end
+
+  local function call_in_yieldable_coroutine(fn)
+    local okYieldable, yieldable = pcall(function()
+      return coroutine ~= nil and coroutine.isyieldable ~= nil and coroutine.isyieldable()
+    end)
+    if okYieldable and yieldable == true then
+      local ok, result = pcall(fn)
+      return ok, result, true
+    end
+    local taskService = get_service_safe("Task")
+    local spawnFn = taskService and read_field_safe(taskService, "Spawn") or nil
+    if type(spawnFn) == "function" then
+      local box = { done = false, ok = false, result = nil }
+      local okSpawn = pcall(spawnFn, taskService, function()
+        local ok, result = pcall(fn)
+        box.ok = ok
+        box.result = result
+        box.done = true
+      end)
+      if okSpawn and box.done then
+        return box.ok == true, box.result, true
+      end
+      return false, "not_yieldable", false
+    end
+    local ok, result = pcall(fn)
+    return ok, result, true
+  end
+
   function storage.load_perm(userId)
     local store, hasService = get_perm_store()
     if not store then
@@ -1251,7 +1362,7 @@ local function create_host_internal(rawEnv)
       end
       return nil, true
     end
-    local ok, data = pcall(function()
+    local ok, data, ran = call_in_yieldable_coroutine(function()
       local getOptions = e.DataStoreGetOptions
       if getOptions then
         local options = getOptions.New()
@@ -1260,6 +1371,9 @@ local function create_host_internal(rawEnv)
       end
       return store:GetAsync(tostring(userId))
     end)
+    if not ran then
+      return nil, false, data
+    end
     if ok then
       return data, true
     end
@@ -1271,9 +1385,35 @@ local function create_host_internal(rawEnv)
     if not store then
       return false, "DataStoreService unavailable"
     end
-    local ok, err = pcall(function()
+    local function write_store()
       store:SetAsync(tostring(userId), data)
+    end
+    local okYieldable, yieldable = pcall(function()
+      return coroutine ~= nil and coroutine.isyieldable ~= nil and coroutine.isyieldable()
     end)
+    if okYieldable and yieldable == true then
+      local ok, err = pcall(write_store)
+      return ok, err
+    end
+    local taskService = get_service_safe("Task")
+    local spawnFn = taskService and read_field_safe(taskService, "Spawn") or nil
+    if type(spawnFn) == "function" then
+      local box = { done = false, ok = false, err = nil }
+      local okSpawn, spawnRes = pcall(spawnFn, taskService, function()
+        local okWrite, writeErr = pcall(write_store)
+        box.ok = okWrite
+        box.err = writeErr
+        box.done = true
+      end)
+      if not okSpawn or spawnRes == false then
+        return false, okSpawn and "task_spawn_rejected" or tostring(spawnRes)
+      end
+      if box.done then
+        return box.ok == true, box.err
+      end
+      return true, nil
+    end
+    local ok, err = pcall(write_store)
     return ok, err
   end
 
@@ -1293,12 +1433,56 @@ local function create_host_internal(rawEnv)
     end
   end
 
-  local function get_service_safe(name)
-    local ok, service = pcall(function()
-      return g:GetService(name)
-    end)
-    if ok then
-      return service
+  local function lookup_uid_entry(map, userId)
+    if type(map) ~= "table" or userId == nil then
+      return nil
+    end
+    local direct = map[userId]
+    if direct ~= nil then
+      return direct
+    end
+    local strKey = tostring(userId)
+    local byStr = map[strKey]
+    if byStr ~= nil then
+      return byStr
+    end
+    local numKey = tonumber(userId)
+    if numKey ~= nil then
+      return map[numKey]
+    end
+    return nil
+  end
+
+  local function find_online_player(playersSvc, userId)
+    if not playersSvc or userId == nil then
+      return nil
+    end
+    local getByUid = read_field_safe(playersSvc, "GetPlayerByUserId")
+    if type(getByUid) == "function" then
+      local ok, current = pcall(getByUid, playersSvc, userId)
+      if ok and current ~= nil then
+        return current
+      end
+      local altUid = (type(userId) == "number") and tostring(userId) or tonumber(userId)
+      if altUid ~= nil then
+        local okAlt, altCurrent = pcall(getByUid, playersSvc, altUid)
+        if okAlt and altCurrent ~= nil then
+          return altCurrent
+        end
+      end
+    end
+    local getPlayers = read_field_safe(playersSvc, "GetPlayers")
+    if type(getPlayers) == "function" then
+      local okList, list = pcall(getPlayers, playersSvc)
+      if okList and type(list) == "table" then
+        local targetStr = tostring(userId)
+        for _, candidate in pairs(list) do
+          local candUid = extract_player_user_id(candidate)
+          if candUid ~= nil and tostring(candUid) == targetStr then
+            return candidate
+          end
+        end
+      end
     end
     return nil
   end
@@ -1311,10 +1495,10 @@ local function create_host_internal(rawEnv)
     if userId == nil then
       return nil
     end
-    local tracked = trackedPlayers[userId]
+    local tracked = lookup_uid_entry(trackedPlayers, userId)
     local isRuntimeDescriptor = type(player) == "table"
       and read_field_safe(player, "UserId") == nil and read_field_safe(player, "userId") ~= nil
-    local activeToken = archiveSessionTokens[userId]
+    local activeToken = lookup_uid_entry(archiveSessionTokens, userId)
     local function validate_runtime_token(currentPlayer)
       local token = read_field_safe(player, "_hostSession")
       if
@@ -1331,24 +1515,30 @@ local function create_host_internal(rawEnv)
       end
       return true
     end
-    if Players and type(Players.GetPlayerByUserId) == "function" then
-      local ok, current = pcall(function()
-        return Players:GetPlayerByUserId(userId)
-      end)
-      if not ok or current == nil then
+    local hasOnlineLookup = Players ~= nil
+      and (
+        type(read_field_safe(Players, "GetPlayerByUserId")) == "function"
+        or type(read_field_safe(Players, "GetPlayers")) == "function"
+      )
+    if hasOnlineLookup then
+      local current = find_online_player(Players, userId)
+      if current ~= nil then
+        if isRuntimeDescriptor then
+          if tracked == nil or tracked ~= current then
+            return nil
+          end
+          if not validate_runtime_token(current) then
+            return nil
+          end
+          return current
+        end
+        if current == player then
+          return current
+        end
         return nil
       end
-      if isRuntimeDescriptor then
-        if tracked == nil or tracked ~= current then
-          return nil
-        end
-        if not validate_runtime_token(current) then
-          return nil
-        end
-        return current
-      end
-      if current == player then
-        return current
+      if isRuntimeDescriptor and tracked ~= nil and is_object_like(tracked) and validate_runtime_token(tracked) then
+        return tracked
       end
       return nil
     end
@@ -1421,6 +1611,41 @@ local function create_host_internal(rawEnv)
     }
   end
 
+  local ARCHIVE_NAME_BY_KIND = {
+    kill = Config.GLOBAL_ARCHIVE_NAMES.KILL,
+    respawn = Config.GLOBAL_ARCHIVE_NAMES.RESPAWN,
+  }
+
+  local function try_read_archive_by_name(service, playerRef, archiveName)
+    if not service or type(archiveName) ~= "string" or archiveName == "" then
+      return false, nil
+    end
+    local fn = read_field_safe(service, "GetCustomArchiveByName")
+    if type(fn) ~= "function" then
+      return false, nil
+    end
+    local ok, rawVal = pcall(fn, service, playerRef, archiveName)
+    if not ok then
+      return false, tostring(rawVal)
+    end
+    return true, rawVal
+  end
+
+  local function try_write_archive_by_name(service, playerRef, archiveName, value)
+    if not service or type(archiveName) ~= "string" or archiveName == "" then
+      return false, nil
+    end
+    local fn = read_field_safe(service, "SetCustomArchiveByName")
+    if type(fn) ~= "function" then
+      return false, nil
+    end
+    local ok, err = pcall(fn, service, playerRef, archiveName, value)
+    if not ok then
+      return false, tostring(err)
+    end
+    return true, nil
+  end
+
   function storage.load_player_archives(player)
     local playerRef = resolve_archive_player_ref(player)
     if playerRef == nil then
@@ -1441,6 +1666,7 @@ local function create_host_internal(rawEnv)
       local target = targets[kind]
       local id = target.id
       local resolveErr = target.err
+      local archiveName = ARCHIVE_NAME_BY_KIND[kind]
       if type(id) ~= "number" or id ~= math.floor(id) then
         if is_archive_not_configured_reason(resolveErr) then
           entries[kind] = {
@@ -1450,14 +1676,36 @@ local function create_host_internal(rawEnv)
             reason = resolveErr,
           }
         else
-          local reason = resolveErr or "archive_unavailable"
-          entries[kind] = {
-            configured = true,
-            ok = false,
-            error = reason,
-          }
-          anyFailed = true
-          errors[#errors + 1] = reason
+          local service = get_archive_service()
+          local byNameOk, byNameVal = try_read_archive_by_name(service, playerRef, archiveName)
+          if byNameOk then
+            local parsed, parseErr = ArchiveValues.parse_stored_value(byNameVal)
+            if parsed ~= nil then
+              entries[kind] = {
+                configured = true,
+                ok = true,
+                value = parsed,
+                fallback = "by_name",
+              }
+            else
+              entries[kind] = {
+                configured = true,
+                ok = false,
+                error = parseErr,
+              }
+              anyFailed = true
+              errors[#errors + 1] = parseErr
+            end
+          else
+            local reason = resolveErr or "archive_unavailable"
+            entries[kind] = {
+              configured = true,
+              ok = false,
+              error = reason,
+            }
+            anyFailed = true
+            errors[#errors + 1] = reason
+          end
         end
       else
         local service = get_archive_service()
@@ -1475,14 +1723,35 @@ local function create_host_internal(rawEnv)
             return service:GetCustomArchive(playerRef, id)
           end)
           if not ok then
-            local reason = tostring(value)
-            entries[kind] = {
-              configured = true,
-              ok = false,
-              error = reason,
-            }
-            anyFailed = true
-            errors[#errors + 1] = reason
+            local byNameOk, byNameVal = try_read_archive_by_name(service, playerRef, archiveName)
+            if byNameOk then
+              local parsed, parseErr = ArchiveValues.parse_stored_value(byNameVal)
+              if parsed ~= nil then
+                entries[kind] = {
+                  configured = true,
+                  ok = true,
+                  value = parsed,
+                  fallback = "by_name",
+                }
+              else
+                entries[kind] = {
+                  configured = true,
+                  ok = false,
+                  error = parseErr,
+                }
+                anyFailed = true
+                errors[#errors + 1] = parseErr
+              end
+            else
+              local reason = tostring(value)
+              entries[kind] = {
+                configured = true,
+                ok = false,
+                error = reason,
+              }
+              anyFailed = true
+              errors[#errors + 1] = reason
+            end
           else
             local parsed, parseErr = ArchiveValues.parse_stored_value(value)
             if parsed == nil then
@@ -1544,6 +1813,7 @@ local function create_host_internal(rawEnv)
       local id = target.id
       local resolveErr = target.err
       local value = values[kind]
+      local archiveName = ARCHIVE_NAME_BY_KIND[kind]
       if type(id) ~= "number" or id ~= math.floor(id) then
         if is_archive_not_configured_reason(resolveErr) then
           result[kind] = {
@@ -1553,14 +1823,44 @@ local function create_host_internal(rawEnv)
             reason = resolveErr,
           }
         else
-          local reason = resolveErr or "archive_unavailable"
-          result[kind] = {
-            configured = true,
-            ok = false,
-            error = reason,
-          }
-          anyFailed = true
-          errors[#errors + 1] = reason
+          local service = get_archive_service()
+          local hasByName = service ~= nil and type(read_field_safe(service, "SetCustomArchiveByName")) == "function"
+          if hasByName and value == nil then
+            result[kind] = {
+              configured = true,
+              ok = true,
+              skipped = true,
+              reason = "not_provided",
+            }
+          elseif hasByName and ArchiveValues.is_valid_count(value) then
+            local byNameOk = try_write_archive_by_name(service, playerRef, archiveName, value)
+            if byNameOk then
+              result[kind] = {
+                configured = true,
+                ok = true,
+                value = value,
+                fallback = "by_name",
+              }
+            else
+              local reason = resolveErr or "archive_unavailable"
+              result[kind] = {
+                configured = true,
+                ok = false,
+                error = reason,
+              }
+              anyFailed = true
+              errors[#errors + 1] = reason
+            end
+          else
+            local reason = resolveErr or "archive_unavailable"
+            result[kind] = {
+              configured = true,
+              ok = false,
+              error = reason,
+            }
+            anyFailed = true
+            errors[#errors + 1] = reason
+          end
         end
       elseif value == nil then
         result[kind] = {
@@ -1599,14 +1899,24 @@ local function create_host_internal(rawEnv)
               value = value,
             }
           else
-            local reason = tostring(err)
-            result[kind] = {
-              configured = true,
-              ok = false,
-              error = reason,
-            }
-            anyFailed = true
-            errors[#errors + 1] = reason
+            local byNameOk = try_write_archive_by_name(service, playerRef, archiveName, value)
+            if byNameOk then
+              result[kind] = {
+                configured = true,
+                ok = true,
+                value = value,
+                fallback = "by_name",
+              }
+            else
+              local reason = tostring(err)
+              result[kind] = {
+                configured = true,
+                ok = false,
+                error = reason,
+              }
+              anyFailed = true
+              errors[#errors + 1] = reason
+            end
           end
         end
       end
@@ -1616,33 +1926,6 @@ local function create_host_internal(rawEnv)
       return false, result, reason
     end
     return true, result, nil
-  end
-
-  local function call_in_yieldable_coroutine(fn)
-    local okYieldable, yieldable = pcall(function()
-      return coroutine ~= nil and coroutine.isyieldable ~= nil and coroutine.isyieldable()
-    end)
-    if okYieldable and yieldable == true then
-      local ok, result = pcall(fn)
-      return ok, result, true
-    end
-    local taskService = get_service_safe("Task")
-    local spawnFn = taskService and read_field_safe(taskService, "Spawn") or nil
-    if type(spawnFn) == "function" then
-      local box = { done = false, ok = false, result = nil }
-      local okSpawn = pcall(spawnFn, taskService, function()
-        local ok, result = pcall(fn)
-        box.ok = ok
-        box.result = result
-        box.done = true
-      end)
-      if okSpawn and box.done then
-        return box.ok == true, box.result, true
-      end
-      return false, "not_yieldable", false
-    end
-    local ok, result = pcall(fn)
-    return ok, result, true
   end
 
   function storage.fetch_embed_rank(archiveId, limit)
@@ -1806,11 +2089,9 @@ local function create_host_internal(rawEnv)
   end
 
   local function resolve_display_name_cached(key)
-    if Players and type(Players.GetPlayerByUserId) == "function" then
-      local okPlayer, player = pcall(function()
-        return Players:GetPlayerByUserId(key)
-      end)
-      if okPlayer and player ~= nil then
+    if Players then
+      local player = find_online_player(Players, key)
+      if player ~= nil then
         local onlineName = read_online_player_name(player)
         if onlineName and onlineName ~= key then
           displayNameCache[key] = onlineName
@@ -1941,7 +2222,7 @@ local function create_host_internal(rawEnv)
     if Config.is_virtual_user_id(userId) then
       return
     end
-    local tp = trackedPlayers[userId]
+    local tp = lookup_uid_entry(trackedPlayers, userId)
     if type(tp) == "table" then
       if tp.isDummy == true or tp.isBot == true then
         return
@@ -1950,7 +2231,7 @@ local function create_host_internal(rawEnv)
       return
     end
     local cs = g:GetService("CommodityService")
-    local player = tp or Players:GetPlayerByUserId(userId)
+    local player = tp or find_online_player(Players, userId)
     if cs and player then
       if cs.ShowGoodsDetailPanel then
         local ok = pcall(cs.ShowGoodsDetailPanel, cs, player, goodsId)
@@ -1962,6 +2243,48 @@ local function create_host_internal(rawEnv)
         pcall(cs.ShowGoodsPurchasePanel, cs, player, goodsId, Config.RESPAWN_PAUSE_MAX_SECONDS or 15)
       end
     end
+  end
+
+  function platform.log_custom_event(playerOrUserId, eventName, value, customData)
+    local userId = extract_player_user_id(playerOrUserId)
+    if userId == nil or Config.is_virtual_user_id(userId) then
+      return false
+    end
+    if is_object_like(playerOrUserId) then
+      if read_field_safe(playerOrUserId, "isDummy") == true or read_field_safe(playerOrUserId, "isBot") == true then
+        return false
+      end
+    end
+    local tracked = lookup_uid_entry(trackedPlayers, userId)
+    if tracked ~= nil then
+      if read_field_safe(tracked, "isDummy") == true or read_field_safe(tracked, "isBot") == true then
+        return false
+      end
+    end
+    local playerRef
+    if is_object_like(playerOrUserId) then
+      playerRef = resolve_archive_player_ref(playerOrUserId)
+    else
+      if tracked ~= nil and is_object_like(tracked) then
+        playerRef = tracked
+      else
+        playerRef = find_online_player(Players, userId)
+      end
+    end
+    if playerRef == nil then
+      return false
+    end
+    local cleanName, cleanVal, cleanData = sanitize_custom_event_args(eventName, value, customData)
+    if cleanName == nil then
+      return false
+    end
+    local analyticsService = get_service_safe("AnalyticsService")
+    local logFn = analyticsService and read_field_safe(analyticsService, "LogCustomEvent") or nil
+    if type(logFn) ~= "function" then
+      return false
+    end
+    local ok = pcall(logFn, analyticsService, playerRef, cleanName, cleanVal, cleanData)
+    return ok == true
   end
 
   return host, e, trackers
