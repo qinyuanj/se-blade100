@@ -488,7 +488,7 @@ describe("blade100 client visual tiers & HUD controller", function()
     btnKeep.OnClicked:Fire(localPlayer)
     assert.are.equal(2, #sentIntents)
     assert.are.equal(Config.INTENT_KIND.PAUSE_RESPAWN_TIMER, sentIntents[2].kind)
-    assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, sentIntents[2].goodsId)
+    assert.are.equal(Config.GOODS_ID.PERM_CNT, sentIntents[2].goodsId, "打开详情即发起一次暂停")
     assert.are.equal(2, #purchasePanels)
     assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, purchasePanels[2].goodsId)
 
@@ -1027,7 +1027,7 @@ describe("blade100 client visual tiers & HUD controller", function()
     hud:destroy()
   end)
 
-  it("支付暂停期间购买非复活商城商品会先自动发 CancelRespawnPause，再拉起立即复活则保持暂停", function()
+  it("支付暂停期间购买非复活商城商品不得提前取消暂停，再拉起立即复活也不重复叠加暂停", function()
     local commands = {}
     local hud = HudController.new({
       localUserId = "p1",
@@ -1058,11 +1058,9 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, commands[2].goodsId)
 
     assert.is_true(hud:request_buy_shop_item(Config.GOODS_ID.PERM_LV))
-    assert.are.equal(4, #commands)
-    assert.are.equal("send_intent", commands[3].kind)
-    assert.are.equal(Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE, commands[3].payload.kind)
-    assert.are.equal("prompt_goods", commands[4].kind)
-    assert.are.equal(Config.GOODS_ID.PERM_LV, commands[4].goodsId)
+    assert.are.equal(3, #commands)
+    assert.are.equal("prompt_goods", commands[3].kind)
+    assert.are.equal(Config.GOODS_ID.PERM_LV, commands[3].goodsId)
 
     hud:destroy()
   end)

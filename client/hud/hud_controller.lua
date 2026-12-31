@@ -220,6 +220,75 @@ local function emit_disabled_action_tip(host, reason)
   })
 end
 
+local function has_pause_hold(d)
+  return d.pauseHolds.detail or d.pauseHolds.payment
+end
+
+local function reset_pause_holds(d)
+  d.pauseHolds.detail = false
+  d.pauseHolds.payment = false
+  d.pauseRequested = false
+  d.pauseLockedOut = false
+end
+
+local function is_dead_visible(d)
+  local rs = d.respawnState
+  return type(rs) == "table" and rs.visible == true and rs.state == Config.PLAYER_STATE.DEAD
+end
+
+local function ensure_pause_for_holds(d, goodsId)
+  if not has_pause_hold(d) then
+    return false
+  end
+  if d.pauseRequested or d.pauseLockedOut then
+    return false
+  end
+  if not is_dead_visible(d) then
+    return false
+  end
+  emit_send_intent(d.host, {
+    kind = Config.INTENT_KIND.PAUSE_RESPAWN_TIMER,
+    goodsId = goodsId,
+  })
+  d.pauseRequested = true
+  return true
+end
+
+local function release_pause_if_idle(d)
+  if has_pause_hold(d) then
+    return false
+  end
+  local shouldCancel = d.pauseRequested
+  d.pauseRequested = false
+  if not shouldCancel then
+    return false
+  end
+  if not is_dead_visible(d) then
+    return false
+  end
+  emit_send_intent(d.host, {
+    kind = Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE,
+  })
+  return true
+end
+
+local function apply_pause_acknowledgement(d, nextRs, wasDeadVisible)
+  local nextDeadVisible = type(nextRs) == "table"
+    and nextRs.visible == true
+    and nextRs.state == Config.PLAYER_STATE.DEAD
+  if not nextDeadVisible or not wasDeadVisible then
+    reset_pause_holds(d)
+    return
+  end
+  if nextRs.isPaused == true then
+    return
+  end
+  d.pauseRequested = false
+  if nextRs.respawnPauseExhausted == true then
+    d.pauseLockedOut = true
+  end
+end
+
 local function advance_hud_timer(s, field, dt)
   local prev = s[field]
   if type(prev) ~= "number" or prev <= 0.0 then
@@ -457,6 +526,7 @@ local function apply_hud_stats_batch(d, payload, hasMask, nextMask)
     d.lastRespawnStateRef = hidden
     d.lastRespawnNotifyRemain = 0.0
     st.respawnState:set(hidden)
+    reset_pause_holds(d)
   end
 end
 
@@ -466,6 +536,11 @@ local function apply_respawn_state_batch(d, nextRs, hasMask, nextMask)
     d.bladeMask = nextMask
     st.bladeMask:set(nextMask)
   end
+  local prev = d.respawnState
+  local wasDeadVisible = type(prev) == "table"
+    and prev.visible == true
+    and prev.state == Config.PLAYER_STATE.DEAD
+  apply_pause_acknowledgement(d, nextRs, wasDeadVisible)
   d.respawnState = nextRs
   d.shopStateSource = "respawn"
   d.lastRespawnStateRef = nextRs
@@ -557,6 +632,9 @@ function HudController.new(port)
     lastNow = nil,
     promptClock = 0,
     lastPromptByGoods = {},
+    pauseHolds = { detail = false, payment = false },
+    pauseRequested = false,
+    pauseLockedOut = false,
     lastDisplayTimerT = {},
     lastGateOverlayKey = nil,
     eventGate = host.eventGate,
@@ -620,6 +698,7 @@ function HudController:destroy()
   if d == nil then
     return
   end
+  reset_pause_holds(d)
   if d.ownedTree then
     local tree = d.ownedTree
     d.ownedTree = nil
@@ -649,6 +728,7 @@ function HudController:set_local_user_id(userId)
     d.tutorial = nil
     d.states.tutorial:set(nil)
   end
+  reset_pause_holds(d)
   d.states.localUserId:set(userId)
   return true
 end
@@ -736,6 +816,8 @@ function HudController:on_state_message(payload, charAttrs, now)
       shopItems = shopItems,
       isPaused = payload.isPaused == true,
       pauseRemain = payload.pauseRemain or 0.0,
+      respawnPauseBudget = payload.respawnPauseBudget or 0.0,
+      respawnPauseExhausted = payload.respawnPauseExhausted == true,
       canAutoRespawn = payload.canAutoRespawn == true,
       lastMode = payload.lastMode,
     }
@@ -866,14 +948,8 @@ function HudController:request_buy_shop_item(goodsId)
   end
 
   if item.category == "respawn" then
-    emit_send_intent(host, {
-      kind = Config.INTENT_KIND.PAUSE_RESPAWN_TIMER,
-      goodsId = goodsId,
-    })
-  elseif d.respawnState and d.respawnState.isPaused then
-    emit_send_intent(host, {
-      kind = Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE,
-    })
+    d.pauseHolds.payment = true
+    ensure_pause_for_holds(d, goodsId)
   end
   d.lastPromptByGoods[goodsId] = promptClock
   emit_prompt_goods(host, goodsId)
@@ -890,12 +966,25 @@ function HudController:request_paid_respawn(modeOrGoodsId)
   return self:request_buy_shop_item(goodsId)
 end
 
+function HudController:on_detail_goods_changed(goodsId)
+  local d = get_internal(self)
+  if goodsId ~= nil then
+    d.pauseHolds.detail = true
+    ensure_pause_for_holds(d, goodsId)
+    return true
+  end
+  d.pauseHolds.detail = false
+  d.pauseHolds.payment = false
+  release_pause_if_idle(d)
+  return false
+end
+
 function HudController:cancel_paid_respawn()
   local d = get_internal(self)
+  d.pauseHolds.detail = false
+  d.pauseHolds.payment = false
   d.lastPromptByGoods = {}
-  return emit_send_intent(d.host, {
-    kind = Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE,
-  })
+  return release_pause_if_idle(d)
 end
 
 function HudController:request_skip_tutorial()
@@ -951,6 +1040,9 @@ function HudController:step_frame(now, dt, charAttrs, localUserId)
   if uidChanged and d.tutorial ~= nil then
     d.tutorial = nil
     d.states.tutorial:set(nil)
+  end
+  if uidChanged then
+    reset_pause_holds(d)
   end
 
   local validNow = is_finite_number(now)

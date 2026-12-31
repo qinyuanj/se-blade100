@@ -233,7 +233,7 @@ describe("issue-250 复活商城强化卡、减时卡与商品详情", function(
     assert.is_table(layout.respawn.rightGrid)
   end)
 
-  it("卡片打开详情可切换与关闭，普通浏览倒计时继续且提供公开详情状态查询与回调 seam", function()
+  it("卡片打开详情即暂停、切换不恢复不重置，关闭恢复且提供公开详情状态查询与回调 seam", function()
     local h = make_shop_harness()
     h.set_price(GOODS_ID.PERM_CNT, CURRENCY_TYPE.GOLD, 60)
     h.kill_hero()
@@ -241,48 +241,68 @@ describe("issue-250 复活商城强化卡、减时卡与商品详情", function(
     local respawnView = h.client.views.respawn
 
     local detailEvents = {}
+    local originalDetailChanged = respawnView.ctx.onDetailGoodsChanged
     respawnView.ctx.onDetailGoodsChanged = function(goodsId)
       detailEvents[#detailEvents + 1] = goodsId or false
+      if type(originalDetailChanged) == "function" then
+        return originalDetailChanged(goodsId)
+      end
     end
 
     h.advance(1.0)
     local remainBeforeOpen = h.rt:get_player_snapshot("hero").respawnRemain
     assert.is_false(fx.byName.panel_shopGoodsDetail.Visible)
+    assert.is_false(fx.byName.panel_shopGoodsDetail.TouchEnabled)
     assert.is_nil(respawnView:GetDetailGoodsId())
 
     fx.byName["panel_shopCard_" .. GOODS_ID.PERM_CNT].OnClicked:Fire("hero")
     assert.is_true(fx.byName.panel_shopGoodsDetail.Visible, "click card opens detail")
+    assert.is_true(fx.byName.panel_shopGoodsDetail.TouchEnabled, "open detail accepts touch")
     assert.are.equal(GOODS_ID.PERM_CNT, respawnView:GetDetailGoodsId())
     assert.are.equal(GOODS_ID.PERM_CNT, respawnView.detailGoodsId)
     assert.are.equal(0, #h.paymentPrompts, "open detail must not prompt payment")
-    assert.is_false(h.rt:get_player_snapshot("hero").respawnPaused, "opening detail in #250 keeps normal countdown unpaused")
+    local openedSnap = h.rt:get_player_snapshot("hero")
+    assert.is_true(openedSnap.respawnPaused, "opening detail pauses countdown")
+    local pauseEnd = openedSnap.respawnPauseEnd
 
     h.advance(1.0)
     local remainAfterBrowse = h.rt:get_player_snapshot("hero").respawnRemain
-    assert.is_true(remainAfterBrowse < remainBeforeOpen - 0.5, "countdown keeps advancing while browsing detail")
+    assert.is_near(remainBeforeOpen, remainAfterBrowse, 1e-6, "countdown freezes while detail is open")
     assert.is_true(fx.byName.panel_shopGoodsDetail.Visible)
     assert.are.equal(GOODS_ID.PERM_CNT, respawnView:GetDetailGoodsId())
 
     fx.byName["btn_shop_" .. GOODS_ID.PERM_LEN].OnClicked:Fire("hero")
     assert.is_true(fx.byName.panel_shopGoodsDetail.Visible)
     assert.are.equal(GOODS_ID.PERM_LEN, respawnView:GetDetailGoodsId(), "switch detail to another card")
+    assert.is_true(h.rt:get_player_snapshot("hero").respawnPaused, "switching detail keeps pause")
+    assert.is_near(pauseEnd, h.rt:get_player_snapshot("hero").respawnPauseEnd, 1e-6, "switching detail keeps budget")
 
     local beforeSwitchCount = #detailEvents
     fx.byName.btn_shopDetailNext.OnClicked:Fire("hero")
     assert.are.equal(1, #detailEvents - beforeSwitchCount, "single callback per switch without nil gap")
     assert.is_string(detailEvents[#detailEvents])
+    assert.is_true(h.rt:get_player_snapshot("hero").respawnPaused)
+    assert.is_near(pauseEnd, h.rt:get_player_snapshot("hero").respawnPauseEnd, 1e-6)
 
     fx.byName.btn_shopDetailCancel.OnClicked:Fire("hero")
     assert.is_false(fx.byName.panel_shopGoodsDetail.Visible, "cancel closes detail")
+    assert.is_false(fx.byName.panel_shopGoodsDetail.TouchEnabled)
     assert.is_nil(respawnView:GetDetailGoodsId())
     assert.is_nil(respawnView.detailGoodsId)
     assert.is_false(detailEvents[#detailEvents], "close notifies nil to detail listener")
+    assert.is_false(h.rt:get_player_snapshot("hero").respawnPaused, "cancel detail resumes countdown")
+    local remainAfterCancel = h.rt:get_player_snapshot("hero").respawnRemain
+    h.advance(0.5)
+    assert.is_true(h.rt:get_player_snapshot("hero").respawnRemain < remainAfterCancel - 0.2)
 
     fx.byName["btn_shop_" .. GOODS_ID.PERM_HP].OnClicked:Fire("hero")
     assert.are.equal(GOODS_ID.PERM_HP, respawnView:GetDetailGoodsId())
+    assert.is_true(fx.byName.panel_shopGoodsDetail.TouchEnabled)
     fx.byName.btn_shopDetailClose.OnClicked:Fire("hero")
     assert.is_false(fx.byName.panel_shopGoodsDetail.Visible, "close button closes detail")
+    assert.is_false(fx.byName.panel_shopGoodsDetail.TouchEnabled)
     assert.is_nil(respawnView:GetDetailGoodsId())
+    assert.is_false(h.rt:get_player_snapshot("hero").respawnPaused)
 
     local remainBeforeResume = h.rt:get_player_snapshot("hero").respawnRemain
     h.advance(0.5)
@@ -425,6 +445,7 @@ describe("issue-250 复活商城强化卡、减时卡与商品详情", function(
       assert.are.equal(0, fx.get_create_count(), tag .. " zero CreateUnit")
       assert.are.equal(0, fx.get_find_count(), tag .. " zero FindFirstChild")
       assert.is_true(fx.byName.panel_shopGoodsDetail.Visible, tag .. " detail visible")
+      assert.is_true(fx.byName.panel_shopGoodsDetail.TouchEnabled, tag .. " detail touch enabled")
       assert.are.equal(detailGids[idx], view:GetDetailGoodsId(), tag .. " detail goods kept")
       assert.are.equal(initialCountdown, fx.byName.label_respawnCountdown.Text, tag .. " countdown state kept")
 
@@ -505,6 +526,15 @@ describe("issue-250 复活商城强化卡、减时卡与商品详情", function(
     fx.frameSignal:Fire()
     assert.is_true(fx.byName.panel_pauseLockBanner.Visible)
     assert.is_true(fx.byName.panel_shopGoodsDetail.Visible)
+    assert.is_true(fx.byName.panel_shopGoodsDetail.TouchEnabled)
     assert.are.equal(GOODS_ID.PERM_CNT, view:GetDetailGoodsId())
+
+    view:CloseDetail()
+    assert.is_false(fx.byName.panel_shopGoodsDetail.Visible)
+    assert.is_false(fx.byName.panel_shopGoodsDetail.TouchEnabled)
+    fx.byName["panel_shopCard_" .. GOODS_ID.PERM_SPD].OnClicked:Fire("hero")
+    assert.is_true(fx.byName.panel_shopGoodsDetail.Visible, "detail close after relayout does not block touch")
+    assert.is_true(fx.byName.panel_shopGoodsDetail.TouchEnabled)
+    assert.are.equal(GOODS_ID.PERM_SPD, view:GetDetailGoodsId())
   end)
 end)
