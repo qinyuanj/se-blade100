@@ -486,9 +486,14 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal(Config.GOODS_ID.PERM_CNT, purchasePanels[1].goodsId)
 
     btnKeep.OnClicked:Fire(localPlayer)
-    assert.are.equal(2, #sentIntents)
-    assert.are.equal(Config.INTENT_KIND.PAUSE_RESPAWN_TIMER, sentIntents[2].kind)
-    assert.are.equal(Config.GOODS_ID.PERM_CNT, sentIntents[2].goodsId, "打开详情即发起一次暂停")
+    local pauseIntents = {}
+    for _, intent in ipairs(sentIntents) do
+      if intent.kind == Config.INTENT_KIND.PAUSE_RESPAWN_TIMER then
+        pauseIntents[#pauseIntents + 1] = intent
+      end
+    end
+    assert.are.equal(1, #pauseIntents, "详情确认与追加购买不重复发起 PAUSE")
+    assert.are.equal(Config.GOODS_ID.PERM_CNT, pauseIntents[1].goodsId, "打开详情即发起一次暂停")
     assert.are.equal(2, #purchasePanels)
     assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, purchasePanels[2].goodsId)
 
@@ -1053,14 +1058,25 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.is_true(hud:request_buy_shop_item(Config.GOODS_ID.KEEP_RESPAWN))
     assert.are.equal(2, #commands)
     assert.are.equal("send_intent", commands[1].kind)
-    assert.are.equal(Config.INTENT_KIND.PAUSE_RESPAWN_TIMER, commands[1].payload.kind)
+    assert.is_true(commands[1].payload.kind == Config.INTENT_KIND.PAUSE_RESPAWN_TIMER
+      or commands[1].payload.kind == Config.INTENT_KIND.SYNC_SHOP_HOLDS)
+    assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, commands[1].payload.goodsId or commands[1].payload.paymentGoodsId)
     assert.are.equal("prompt_goods", commands[2].kind)
     assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, commands[2].goodsId)
 
     assert.is_true(hud:request_buy_shop_item(Config.GOODS_ID.PERM_LV))
-    assert.are.equal(3, #commands)
-    assert.are.equal("prompt_goods", commands[3].kind)
-    assert.are.equal(Config.GOODS_ID.PERM_LV, commands[3].goodsId)
+    local pauseCount, cancelCount = 0, 0
+    for _, cmd in ipairs(commands) do
+      if cmd.kind == "send_intent" and cmd.payload.kind == Config.INTENT_KIND.PAUSE_RESPAWN_TIMER then
+        pauseCount = pauseCount + 1
+      elseif cmd.kind == "send_intent" and cmd.payload.kind == Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE then
+        cancelCount = cancelCount + 1
+      end
+    end
+    assert.are.equal(0, pauseCount, "已处于服务端支付暂停时不叠加 PAUSE")
+    assert.are.equal(0, cancelCount, "支付暂停期间买非复活商品不提前取消暂停")
+    assert.are.equal("prompt_goods", commands[#commands].kind)
+    assert.are.equal(Config.GOODS_ID.PERM_LV, commands[#commands].goodsId)
 
     hud:destroy()
   end)

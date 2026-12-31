@@ -213,6 +213,7 @@ function RoomSnapshot.build_player(player, now)
     respawnRemain = player.respawnRemain or 0.0,
     respawnTotal = player.respawnTotal or 0.0,
     respawnPaused = player.respawnPaused == true,
+    respawnPauseGoodsId = player.respawnPauseGoodsId,
     respawnPauseEnd = player.respawnPauseEnd or 0.0,
     respawnPauseStart = player.respawnPauseStart or 0.0,
     respawnPauseBudget = player.respawnPauseBudget or 0.0,

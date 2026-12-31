@@ -1092,7 +1092,7 @@ local function refresh_detail(self, precomputedQuote)
   end
 end
 
-local function set_detail_goods(self, goodsId)
+local function set_detail_goods(self, goodsId, skipNotify)
   if goodsId ~= nil and SHOP_ITEM_META[goodsId] == nil then
     return false
   end
@@ -1104,8 +1104,10 @@ local function set_detail_goods(self, goodsId)
     set_dirty(self.cache, "detailSwallow", goodsId ~= nil, self.nodes.detailPanel, "SwallowTouchEnabled")
   end
   if prev ~= goodsId then
+    self._paymentPromptActive = false
+    self._purchasePromptGoodsId = nil
     local cb = self.ctx and self.ctx.onDetailGoodsChanged
-    if type(cb) == "function" then
+    if not skipNotify and type(cb) == "function" then
       pcall(cb, goodsId)
     end
   end
@@ -1994,7 +1996,11 @@ local function build_view(self, ctx)
     fontSize      = dm.fsBtn,
     zOrder        = 3,
     onClick       = function()
-      self:CloseDetail()
+      if self._paymentPromptActive then
+        try_cancel_pause(self, true)
+      else
+        self:CloseDetail()
+      end
     end,
   }, api)
   append_conns(self.conns, confirmHandle.conns)
@@ -2360,9 +2366,12 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     self._paymentPromptActive = false
     set_detail_goods(self, nil)
   end
+  if rs.closedDetailGoodsId ~= nil and rs.closedDetailGoodsId == self._detailGoodsId then
+    set_detail_goods(self, nil, true)
+  end
   local perm = rs.permStats or hud.permStats or {}
   local pendingPurchase = self._purchasePromptGoodsId
-  if pendingPurchase ~= nil and pendingPurchase == self._detailGoodsId then
+  if pendingPurchase ~= nil and pendingPurchase == self._detailGoodsId and not isPaused then
     local meta = SHOP_ITEM_META[pendingPurchase]
     local purchased = false
     if meta and meta.isCharm then

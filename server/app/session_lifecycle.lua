@@ -615,10 +615,16 @@ function SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
   end
 
   local respawnStateExtra = nil
-  if effects.releasedGoodsId ~= nil or effects.releasedPauseToken ~= nil then
+  if effects.releasedGoodsId ~= nil
+    or effects.releasedPauseToken ~= nil
+    or effects.closedDetailGoodsId ~= nil
+    or effects.completedGoodsId ~= nil
+  then
     respawnStateExtra = {
       releasedGoodsId = effects.releasedGoodsId,
       releasedPauseToken = effects.releasedPauseToken,
+      closedDetailGoodsId = effects.closedDetailGoodsId,
+      completedGoodsId = effects.completedGoodsId,
     }
   end
   if effects.keepRecovery then
@@ -632,6 +638,7 @@ function SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
       lastMode = Config.RESPAWN_MODE.KEEP,
       releasedGoodsId = respawnStateExtra and respawnStateExtra.releasedGoodsId or nil,
       releasedPauseToken = respawnStateExtra and respawnStateExtra.releasedPauseToken or nil,
+      completedGoodsId = effects.completedGoodsId,
     }
   end
 
@@ -682,6 +689,14 @@ function SessionLifecycle.on_intent(ctx, userId, payload)
     end
     local now = ctx._clock.now()
     local res, effects = ctx.economy:cancel_respawn_pause(player, now, payload)
+    return SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
+  elseif kind == Config.INTENT_KIND.SYNC_SHOP_HOLDS then
+    local player = userId and ctx.players[userId]
+    if not player then
+      return { handled = true, ok = false, reason = "missing_player" }
+    end
+    local now = ctx._clock.now()
+    local res, effects = ctx.economy:sync_shop_holds(player, now, payload)
     return SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
   elseif kind == Config.INTENT_KIND.SKIP_TUTORIAL or kind == Config.INTENT_KIND.RELEARN_TUTORIAL then
     local player = userId and ctx.players[userId]

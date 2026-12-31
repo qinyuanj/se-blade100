@@ -615,6 +615,7 @@ end
 
 function Protocol.build_respawn_payload(playerState, now, extra)
   local tNow = now or 0.0
+  playerState.uiStateSeq = (playerState.uiStateSeq or 0) + 1
   local opts = extra or {}
   local state = playerState.state or Config.PLAYER_STATE.ALIVE
   local isDead = state == Config.PLAYER_STATE.DEAD
@@ -637,6 +638,7 @@ function Protocol.build_respawn_payload(playerState, now, extra)
   return {
     kind = "respawn_state",
     serverTime = tNow,
+    stateSeq = playerState.uiStateSeq,
     visible = visible == true,
     state = state,
     respawnRemain = remain,
@@ -656,6 +658,11 @@ function Protocol.build_respawn_payload(playerState, now, extra)
     lifeId = playerState.lifeId,
     pauseGoodsId = isPaused and playerState.respawnPauseGoodsId or nil,
     pauseToken = isPaused and playerState.respawnPauseToken or nil,
+    pauseStateSeq = playerState.respawnPauseStateSeq or 0,
+    pauseClientSeq = playerState.respawnPauseClientSeq or 0,
+    detailGoodsId = isDead and playerState.respawnPauseDetailGoodsId or nil,
+    completedGoodsId = opts.completedGoodsId,
+    closedDetailGoodsId = opts.closedDetailGoodsId,
     releasedGoodsId = opts.releasedGoodsId,
     releasedPauseToken = opts.releasedPauseToken,
     respawnPauseBudget = pauseBudget,

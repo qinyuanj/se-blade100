@@ -470,6 +470,7 @@ Config.INTENT_KIND = {
   USE_BLADE_SKILL = "UseBladeSkill",
   PAUSE_RESPAWN_TIMER = "PauseRespawnTimer",
   CANCEL_RESPAWN_PAUSE = "CancelRespawnPause",
+  SYNC_SHOP_HOLDS = "SyncShopHolds",
   SKIP_TUTORIAL = "SkipTutorial",
   RELEARN_TUTORIAL = "RelearnTutorial",
 }
