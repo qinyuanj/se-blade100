@@ -8,6 +8,7 @@ local Economy = ShopRank.Economy
 local BotManager = require("server.ai_bots.api").BotManager
 local GmSandbox = require("server.devtools.gm.api").GmSandbox
 local SyncBroadcast = require("server.app.sync_broadcast")
+local BladeSkill = require("server.app.blade_skill")
 local SessionLifecycle = require("server.app.session_lifecycle")
 local CombatSettlement = require("server.app.combat_settlement")
 local SubsystemPorts = require("server.app.subsystem_ports")
@@ -93,6 +94,7 @@ local function step_tick(self, now)
   self.tick = self.tick + 1
   local fxEvents = {}
   self._tickHudPending = self._tickHudBuffer
+  BladeSkill.step_all(self, now)
 
   self.gmSandbox:step_dummy_patrol(now)
   local snapshots, snapByUid, snapCount = SyncBroadcast.collect_alive_blade_snapshots(self, now, true)

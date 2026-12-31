@@ -27,6 +27,7 @@ local ATTR_DISPLAY_NAME = ATTRS.DISPLAY_NAME
 local ATTR_HEALTH = ATTRS.HEALTH
 local ATTR_MAX_HEALTH = ATTRS.MAX_HEALTH
 local ATTR_LIFE_ID = ATTRS.LIFE_ID
+local ATTR_SKILL_EXPAND_END = ATTRS.SKILL_EXPAND_END
 local STATE_ALIVE = Config.PLAYER_STATE.ALIVE
 local INVULNERABLE_SHIELD_ITEM_ID = Config.HELD_ITEM and Config.HELD_ITEM.INVULNERABLE_SHIELD or nil
 local BODY_RADIUS = Config.BODY_RADIUS
@@ -36,6 +37,8 @@ local BASE_LEVEL = Config.BASE_LEVEL
 local HELD_ITEM_VISUALS = VisualAssets.HELD_ITEM_VISUALS
 local HELD_ITEM_OFFSET_Y = VisualAssets.HELD_ITEM_OFFSET_Y
 local EMPTY_TABLE = {}
+local EXPAND_FX_CFG = (VisualAssets.FX_ASSETS and VisualAssets.FX_ASSETS.blade_expand) or EMPTY_TABLE
+local EXPAND_BLADE_COLOR = EXPAND_FX_CFG.bladeColor or { r = 255, g = 158, b = 36 }
 local ICE_VISUALS = Config.ICE_VISUALS or EMPTY_TABLE
 local ICE_KIND_NORMAL = (Config.ICE_KIND and Config.ICE_KIND.NORMAL) or "normal"
 local ICE_KIND_RARE = (Config.ICE_KIND and Config.ICE_KIND.RARE) or "rare"
@@ -173,7 +176,9 @@ function BladeRenderer.new(worldFx, opts)
   opts = opts or EMPTY_TABLE
   local self = setmetatable({}, BladeRenderer)
   self.worldFx = worldFx
+  ---@type table<string, any>
   self._world = worldFx.world
+  ---@type table<string, any>
   self._visuals = worldFx.visuals
 
   self.fresnelModes = {}
@@ -216,6 +221,7 @@ function BladeRenderer:_get_player_attrs(userId)
   if userId == nil then
     return nil
   end
+  ---@type table<string, any>
   local world = self._world
   local getPlayerAttrs = world.get_player_attrs
   if getPlayerAttrs then
@@ -538,7 +544,7 @@ function BladeRenderer:_apply_fresnel_mode(userId, mode)
   end
 end
 
-function BladeRenderer:_render_player_blades(snap, renderNow, bladeMode)
+function BladeRenderer:_render_player_blades(snap, renderNow, bladeMode, now)
   local syncBlade = self._visuals.sync_blade
   if not syncBlade or bladeMode == "hidden" then
     return
@@ -572,6 +578,13 @@ function BladeRenderer:_render_player_blades(snap, renderNow, bladeMode)
     g = PROTECTED_BLADE_G
     b = PROTECTED_BLADE_B
     thickScale = thickScale * PROTECTED_THICK_SCALE
+  end
+
+  local expandEnd = attrs[ATTR_SKILL_EXPAND_END]
+  if type(expandEnd) == "number" and expandEnd > (now or renderNow or 0.0) then
+    r = EXPAND_BLADE_COLOR.r
+    g = EXPAND_BLADE_COLOR.g
+    b = EXPAND_BLADE_COLOR.b
   end
 
   local uid = snap.userId
@@ -634,7 +647,9 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
     renderNow = now
   end
 
+  ---@type table<string, any>
   local world = self._world
+  ---@type table<string, any>
   local visuals = self._visuals
   local getInputs = world.get_player_render_inputs
   local snapshots = (getInputs and getInputs(lx, lz)) or EMPTY_TABLE
@@ -746,7 +761,7 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
         hitFlashes[uid] = nil
       end
       self:_apply_fresnel_mode(uid, derived.fresnelMode)
-      self:_render_player_blades(snap, renderNow, derived.bladeMode)
+      self:_render_player_blades(snap, renderNow, derived.bladeMode, now)
       if derived.showHeldItem then
         self:_render_player_held(snap)
       end
@@ -878,7 +893,9 @@ function BladeRenderer:_step_ice_squashes(now)
 end
 
 function BladeRenderer:on_frame()
+  ---@type table<string, any>
   local world = self._world
+  ---@type table<string, any>
   local visuals = self._visuals
   local getTime = world.get_server_time
   local now = (getTime and getTime()) or 0.0

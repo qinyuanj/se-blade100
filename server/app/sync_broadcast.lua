@@ -1,6 +1,7 @@
 local Kernel = require("common.kernel.api")
 local Config = Kernel.Config
 local Geometry = Kernel.Geometry
+local Stats = Kernel.Stats
 local ProtocolApi = require("common.protocol.api")
 local Protocol = ProtocolApi.Protocol
 local PresentationRules = ProtocolApi.PresentationRules
@@ -72,6 +73,9 @@ function SyncBroadcast.refresh_snapshot_stats(snap, now)
     return
   end
   local player = snap.player
+  if player then
+    Stats.sync_effective_blade_length(player, now)
+  end
   snap.bodyRadius = player.stats.bodyRadius
   snap.rIn = snap.bodyRadius
   snap.rOut = snap.bodyRadius + player.stats.bladeLength
@@ -107,6 +111,7 @@ function SyncBroadcast.collect_alive_blade_snapshots(ctx, now, reuseBuffers)
       local uid = player.userId
       local px, py, pz = getPos(uid)
       if px ~= nil then
+        Stats.sync_effective_blade_length(player, now)
         n = n + 1
         local snap = player._snap
         if not snap then
@@ -166,7 +171,9 @@ function SyncBroadcast.collect_alive_blade_snapshots(ctx, now, reuseBuffers)
 end
 
 function SyncBroadcast.sync_player(ctx, player, now)
-  local attrs = Protocol.pack_player_attrs(player)
+  local tNow = now or ctx._clock.now()
+  Stats.sync_effective_blade_length(player, tNow)
+  local attrs = Protocol.pack_player_attrs(player, tNow)
   if player.isDummy then
     attrs[Config.ATTRS.IS_DUMMY] = true
     attrs[Config.ATTRS.DUMMY_ID] = player.userId

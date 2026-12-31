@@ -7,6 +7,7 @@ local StateMatrix = require("server.core.api").StateMatrix
 local Economy = require("server.shop_rank.api").Economy
 local SyncBroadcast = require("server.app.sync_broadcast")
 local Tutorial = require("server.app.tutorial")
+local BladeSkill = require("server.app.blade_skill")
 
 local SessionLifecycle = {}
 
@@ -674,6 +675,19 @@ function SessionLifecycle.on_intent(ctx, userId, payload)
     end
     local now = ctx._clock.now()
     return Tutorial.on_intent(ctx, player, kind, now)
+  elseif kind == Config.INTENT_KIND.USE_BLADE_SKILL then
+    local player = userId and ctx.players[userId]
+    if not player then
+      return { handled = true, ok = false, used = false, reason = "missing_player" }
+    end
+    local skillId = payload.skillId
+    if skillId == nil then
+      skillId = Config.BLADE_SKILL.EXPAND
+    end
+    if type(skillId) ~= "string" then
+      return { handled = true, ok = false, used = false, reason = "unknown_skill" }
+    end
+    return BladeSkill.cast(ctx, player, skillId, ctx._clock.now())
   elseif kind ~= Config.INTENT_KIND.USE_HELD_ITEM then
     return { handled = false, used = false, reason = "unknown_intent" }
   end
