@@ -465,8 +465,8 @@ describe("blade100 client visual tiers & HUD controller", function()
     local btnCharm = byName["btn_shop_" .. Config.GOODS_ID.RESPAWN_CHARM]
     local btnPermCnt = byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT]
     local btnKeep = byName["btn_shop_" .. Config.GOODS_ID.KEEP_RESPAWN]
-    assert.are.equal("已购满", byName["label_shopBtn_" .. Config.GOODS_ID.PERM_LV].Text)
-    assert.are.equal("已购满", byName["label_shopBtn_" .. Config.GOODS_ID.RESPAWN_CHARM].Text)
+    assert.are.equal("MAX", byName["label_shopBtn_" .. Config.GOODS_ID.PERM_LV].Text)
+    assert.are.equal("MAX", byName["label_shopBtn_" .. Config.GOODS_ID.RESPAWN_CHARM].Text)
     assert.are.equal("购买", byName["label_shopBtn_" .. Config.GOODS_ID.PERM_CNT].Text)
     assert.are.equal("EUIImage", btnKeep.ClassName)
 
@@ -481,6 +481,7 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal("已达购买上限，无法重复购买", byName.label_whiteTip.Text)
 
     btnPermCnt.OnClicked:Fire(localPlayer)
+    byName.btn_shopDetailConfirm.OnClicked:Fire(localPlayer)
     assert.are.equal(1, #purchasePanels)
     assert.are.equal(Config.GOODS_ID.PERM_CNT, purchasePanels[1].goodsId)
 

@@ -240,11 +240,13 @@ describe("blade100 商城统一报价（#247 Runtime+FakeHost→Protocol→Boots
     assert_card_no_quote(GOODS_ID.PERM_CNT)
 
     h.fx.byName["btn_shop_" .. GOODS_ID.PERM_LV].OnClicked:Fire()
+    h.fx.byName.btn_shopDetailConfirm.OnClicked:Fire()
     assert.are.equal(1, #h.paymentPrompts)
     assert.are.equal(GOODS_ID.PERM_LV, h.paymentPrompts[1])
 
     h.advance(0.6)
     h.fx.byName["btn_shop_" .. GOODS_ID.PERM_CNT].OnClicked:Fire()
+    h.fx.byName.btn_shopDetailConfirm.OnClicked:Fire()
     assert.are.equal(2, #h.paymentPrompts)
     assert.are.equal(GOODS_ID.PERM_CNT, h.paymentPrompts[2])
   end)
@@ -387,6 +389,7 @@ describe("blade100 商城统一报价（#247 Runtime+FakeHost→Protocol→Boots
     end
 
     h.fx.byName["btn_shop_" .. GOODS_ID.PERM_HP].OnClicked:Fire()
+    h.fx.byName.btn_shopDetailConfirm.OnClicked:Fire()
     assert.are.equal(1, #h.paymentPrompts)
     assert.are.equal(GOODS_ID.PERM_HP, h.paymentPrompts[1])
   end)
@@ -411,7 +414,7 @@ describe("blade100 商城统一报价（#247 Runtime+FakeHost→Protocol→Boots
     local fx = h.fx
     for _, cappedGoods in ipairs({ GOODS_ID.PERM_LV, GOODS_ID.RESPAWN_CHARM }) do
       local btn = fx.byName["btn_shop_" .. cappedGoods]
-      assert.are.equal("已购满", fx.byName["label_shopBtn_" .. cappedGoods].Text)
+      assert.are.equal("MAX", fx.byName["label_shopBtn_" .. cappedGoods].Text)
       assert.is_false(fx.byName["img_priceIcon_" .. cappedGoods].Visible)
       assert.is_false(fx.byName["label_priceAmount_" .. cappedGoods].Visible)
       assert.is_near(compute_screen_rect(btn, fx.rootNode).cx, compute_screen_rect(fx.byName["label_shopBtn_" .. cappedGoods], fx.rootNode).cx, 1e-2)
@@ -423,11 +426,14 @@ describe("blade100 商城统一报价（#247 Runtime+FakeHost→Protocol→Boots
     local cntBtn = fx.byName["btn_shop_" .. GOODS_ID.PERM_CNT]
     cntBtn.OnClicked:Fire()
     cntBtn.OnClicked:Fire()
+    fx.byName.btn_shopDetailConfirm.OnClicked:Fire()
+    fx.byName.btn_shopDetailConfirm.OnClicked:Fire()
     assert.are.equal(1, #h.paymentPrompts, "同一可购商品连点只拉起一次官方支付")
     assert.are.equal(GOODS_ID.PERM_CNT, h.paymentPrompts[1])
 
     h.advance(0.6)
     cntBtn.OnClicked:Fire()
+    fx.byName.btn_shopDetailConfirm.OnClicked:Fire()
     assert.are.equal(2, #h.paymentPrompts, "间隔足够后允许再次发起同一商品")
 
     local keepBtn = fx.byName["btn_shop_" .. GOODS_ID.KEEP_RESPAWN]

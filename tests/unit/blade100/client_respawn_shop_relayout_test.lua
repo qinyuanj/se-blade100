@@ -398,8 +398,8 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal("12s", fx.byName.label_respawnCountdown.Text)
     assert.is_near(60.0, fx.byName.bar_respawnProgress.Percent, 0.5)
     assert.matches("11%.4s", fx.byName.label_pauseLockText.Text)
-    assert.are.equal("已购满", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
-    assert.are.equal("已购满", fx.byName["label_shopBtn_" .. GOODS_ID.RESPAWN_CHARM].Text)
+    assert.are.equal("MAX", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
+    assert.are.equal("MAX", fx.byName["label_shopBtn_" .. GOODS_ID.RESPAWN_CHARM].Text)
     assert.are.equal("购买", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_CAPPED_BG_COLOR.r, fx.byName["btn_shop_" .. GOODS_ID.PERM_LV].Color.r)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_OPEN_BG_COLOR.r, fx.byName["btn_shop_" .. GOODS_ID.PERM_CNT].Color.r)
@@ -445,8 +445,8 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal("倒计时已冻结", fx.byName.label_respawnCountdownSub.Text)
     assert.is_near(60.0, fx.byName.bar_respawnProgress.Percent, 0.5)
     assert.matches("11%.2s", fx.byName.label_pauseLockText.Text)
-    assert.are.equal("已购满", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
-    assert.are.equal("已购满", fx.byName["label_shopBtn_" .. GOODS_ID.RESPAWN_CHARM].Text)
+    assert.are.equal("MAX", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
+    assert.are.equal("MAX", fx.byName["label_shopBtn_" .. GOODS_ID.RESPAWN_CHARM].Text)
     assert.are.equal("购买", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_CAPPED_BG_COLOR.r, fx.byName["btn_shop_" .. GOODS_ID.PERM_LV].Color.r)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_OPEN_BG_COLOR.r, fx.byName["btn_shop_" .. GOODS_ID.PERM_CNT].Color.r)
@@ -455,6 +455,7 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     fx.byName["btn_shop_" .. GOODS_ID.PERM_LV].OnClicked:Fire("p1")
     assert.are.equal(0, #fx.promptedGoods)
     fx.byName["btn_shop_" .. GOODS_ID.PERM_CNT].OnClicked:Fire("p1")
+    fx.byName.btn_shopDetailConfirm.OnClicked:Fire("p1")
     assert.are.equal(1, #fx.promptedGoods)
     assert.are.equal(GOODS_ID.PERM_CNT, fx.promptedGoods[1])
     fx.byName.btn_cancelPause.OnClicked:Fire("p1")
@@ -516,7 +517,7 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.is_false(respawnView:ApplyLayout(1280, 720))
   end)
 
-  it("D1. 按钮状态文案严格区分已购满 / 不可购买 / 价格，且阵亡期间购买永久强化不会篡改阵亡前数值（含协议 preDeathStats 与前端冻结兜底）", function()
+  it("D1. 按钮状态文案严格区分 MAX / 不可购买 / 价格，且阵亡期间永久强化卡片按最新已购进度刷新收益与上限", function()
     local fx = make_relayout_env({ sw = 1280, sh = 720, startTime = 30.0 })
     local view = UiRespawnShopView.new()
     view:Init({
@@ -579,7 +580,7 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     view:UpdateRespawn(rs1, hudPayload)
 
     local cards = view.nodes.shopCards
-    assert.are.equal("已购满", cards[GOODS_ID.PERM_LV].buyLabel.Text)
+    assert.are.equal("MAX", cards[GOODS_ID.PERM_LV].buyLabel.Text)
     assert.are.equal("不可购买", cards[GOODS_ID.PERM_SPD].buyLabel.Text)
     assert.are.equal("购买", cards[GOODS_ID.PERM_CNT].buyLabel.Text)
     assert.is_true(cards[GOODS_ID.PERM_CNT].priceIcon.Visible)
@@ -588,10 +589,10 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal("60", cards[GOODS_ID.PERM_CNT].priceLabel.Text)
     assert.is_false(cards[GOODS_ID.PERM_LV].priceIcon.Visible)
     assert.is_false(cards[GOODS_ID.PERM_SPD].priceIcon.Visible)
-    assert.are.equal("初始：Lv.1 3/22", cards[GOODS_ID.PERM_CNT].totalLabel.Text)
-    assert.are.equal("阵亡前：Lv.3 5/22", cards[GOODS_ID.PERM_CNT].preDeathLabel.Text)
-    assert.are.equal("初始：Lv.1 110%/300%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
-    assert.are.equal("阵亡前：Lv.3 130%/300%", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
+    assert.are.equal("3 → 4", cards[GOODS_ID.PERM_CNT].totalLabel.Text)
+    assert.are.equal("已购 1/20", cards[GOODS_ID.PERM_CNT].preDeathLabel.Text)
+    assert.are.equal("110% → 120%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
+    assert.are.equal("已购 1/20", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
 
     serverPlayer.permStats.cnt = 2
     serverPlayer.permStats.move = 2
@@ -600,10 +601,10 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal(3, rs2.preDeathStats.moveSteps)
     view:UpdateRespawn(rs2, hudPayload)
 
-    assert.are.equal("初始：Lv.2 4/22", cards[GOODS_ID.PERM_CNT].totalLabel.Text)
-    assert.are.equal("阵亡前：Lv.3 5/22", cards[GOODS_ID.PERM_CNT].preDeathLabel.Text)
-    assert.are.equal("初始：Lv.2 120%/300%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
-    assert.are.equal("阵亡前：Lv.3 130%/300%", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
+    assert.are.equal("4 → 5", cards[GOODS_ID.PERM_CNT].totalLabel.Text)
+    assert.are.equal("已购 2/20", cards[GOODS_ID.PERM_CNT].preDeathLabel.Text)
+    assert.are.equal("120% → 130%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
+    assert.are.equal("已购 2/20", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
 
     view:UpdateRespawn({ visible = false, state = Config.PLAYER_STATE.ALIVE })
     view:UpdateRespawn({
@@ -622,9 +623,9 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
       maxHealth = 600,
       runStats = { lv = 1, cnt = 2, spd = 1, len = 1, move = 1, hp = 1 },
     })
-    assert.are.equal("初始：Lv.0 10/210", cards[GOODS_ID.PERM_LV].totalLabel.Text)
-    assert.are.equal("阵亡前：Lv.2 30/210", cards[GOODS_ID.PERM_LV].preDeathLabel.Text)
-    assert.are.equal("初始：Lv.0 100%/300%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
+    assert.are.equal("Lv.0 → Lv.1", cards[GOODS_ID.PERM_LV].totalLabel.Text)
+    assert.are.equal("已购 0/20", cards[GOODS_ID.PERM_LV].preDeathLabel.Text)
+    assert.are.equal("100% → 110%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
 
     view:UpdateRespawn({
       visible = true,
@@ -642,10 +643,10 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
       maxHealth = 700,
       runStats = { lv = 1, cnt = 2, spd = 1, len = 1, move = 1, hp = 1 },
     })
-    assert.are.equal("初始：Lv.2 30/210", cards[GOODS_ID.PERM_LV].totalLabel.Text)
-    assert.are.equal("阵亡前：Lv.2 30/210", cards[GOODS_ID.PERM_LV].preDeathLabel.Text)
-    assert.are.equal("初始：Lv.2 120%/300%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
-    assert.are.equal("阵亡前：Lv.1 110%/300%", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
+    assert.are.equal("Lv.2 → Lv.3", cards[GOODS_ID.PERM_LV].totalLabel.Text)
+    assert.are.equal("已购 2/20", cards[GOODS_ID.PERM_LV].preDeathLabel.Text)
+    assert.are.equal("120% → 130%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
+    assert.are.equal("已购 2/20", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
 
     view:UpdateRespawn({
       visible = true,
@@ -662,7 +663,7 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
       walkSpeed = 8.4,
       maxHealth = 800,
     })
-    assert.are.equal("阵亡前：Lv.5 60/210", cards[GOODS_ID.PERM_LV].preDeathLabel.Text)
+    assert.are.equal("已购 2/20", cards[GOODS_ID.PERM_LV].preDeathLabel.Text)
 
     view:Destroy()
   end)
@@ -801,7 +802,7 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
       end
     end
 
-    assert.are.equal("初始：Lv.19 290%/300%", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_MOVE].Text)
+    assert.are.equal("290% → 300%", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_MOVE].Text)
 
     local maxPerm = { lv = 20, cnt = 20, spd = 20, len = 20, move = 20, hp = 20 }
     local maxPre = Protocol.normalize_pre_death_stats(nil, maxPerm, nil)
@@ -820,20 +821,17 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     })
 
     for _, entry in ipairs(permGoods) do
-      assert.are.equal("已购满", fx.byName["label_shopBtn_" .. entry.gid].Text, entry.key .. " capped at 20")
+      assert.are.equal("MAX", fx.byName["label_shopBtn_" .. entry.gid].Text, entry.key .. " capped at 20")
     end
-    assert.are.equal("初始：Lv.20 210/210", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_LV].Text)
-    assert.are.equal("阵亡前：Lv.20 210/210", fx.byName["label_shopPreDeath_" .. GOODS_ID.PERM_LV].Text)
-    assert.are.equal("初始：Lv.20 22/22", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_CNT].Text)
-    assert.are.equal("阵亡前：Lv.20 22/22", fx.byName["label_shopPreDeath_" .. GOODS_ID.PERM_CNT].Text)
-    assert.are.equal("初始：Lv.20 360/360°/s", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_SPD].Text)
-    assert.are.equal("阵亡前：Lv.20 360/360°/s", fx.byName["label_shopPreDeath_" .. GOODS_ID.PERM_SPD].Text)
-    assert.are.equal("初始：Lv.20 12.0/12.0m", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_LEN].Text)
-    assert.are.equal("阵亡前：Lv.20 12.0/12.0m", fx.byName["label_shopPreDeath_" .. GOODS_ID.PERM_LEN].Text)
-    assert.are.equal("初始：Lv.20 300%/300%", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_MOVE].Text)
-    assert.are.equal("阵亡前：Lv.20 300%/300%", fx.byName["label_shopPreDeath_" .. GOODS_ID.PERM_MOVE].Text)
-    assert.are.equal("初始：Lv.20 2500/2500", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_HP].Text)
-    assert.are.equal("阵亡前：Lv.20 2500/2500", fx.byName["label_shopPreDeath_" .. GOODS_ID.PERM_HP].Text)
+    assert.are.equal("Lv.20 → Lv.20", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_LV].Text)
+    assert.are.equal("22 → 22", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_CNT].Text)
+    assert.are.equal("360 → 360°/s", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_SPD].Text)
+    assert.are.equal("12.0m → 12.0m", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_LEN].Text)
+    assert.are.equal("300% → 300%", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_MOVE].Text)
+    assert.are.equal("2500 → 2500", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_HP].Text)
+    for _, entry in ipairs(permGoods) do
+      assert.are.equal("MAX", fx.byName["label_shopPreDeath_" .. entry.gid].Text, entry.key .. " preDeath MAX")
+    end
 
     local resolutions = {
       { "4:3 1024x768",  1024, 768 },
