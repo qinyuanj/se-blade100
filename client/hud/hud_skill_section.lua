@@ -15,6 +15,7 @@ local bind_conn = EuiPrimitives.bind_conn
 local disconnect_all = EuiPrimitives.disconnect_all
 
 local EXPAND = Config.BLADE_SKILL.EXPAND
+local DEFENSE = Config.BLADE_SKILL.DEFENSE
 local EPS = 1e-6
 
 local REASON_LABELS = {
@@ -25,6 +26,55 @@ local REASON_LABELS = {
   shattered = "全碎",
   dead = "阵亡",
   locked = "锁定",
+}
+
+local SKILL_SPECS = {
+  {
+    id = EXPAND,
+    layoutKey = "attack",
+    prefix = "Expand",
+    btnName = "btn_skillExpand",
+    maskName = "mask_skillExpandCd",
+    keyBadgeName = "badge_skillExpandKey",
+    keyLabelName = "label_skillExpandKey",
+    titleLabelName = "label_skillExpandTitle",
+    cdLabelName = "label_skillExpandCd",
+    reasonBadgeName = "badge_skillExpandReason",
+    reasonLabelName = "label_skillExpandReason",
+    defaultKey = "Q",
+    title = "扩张",
+    normalColor = STYLE.ICE_ORANGE_COLOR,
+    pressColor = STYLE.ICE_ORANGE_PRESS_COLOR,
+    callbackKey = "onUseBladeExpand",
+    cdField = "expandCdRemain",
+    cdTotalField = "expandCdTotal",
+    cdTotalDefault = Config.BLADE_EXPAND_COOLDOWN,
+    canField = "canUseExpand",
+    reasonField = "expandDisabledReason",
+  },
+  {
+    id = DEFENSE,
+    layoutKey = "defense",
+    prefix = "Defense",
+    btnName = "btn_skillDefense",
+    maskName = "mask_skillDefenseCd",
+    keyBadgeName = "badge_skillDefenseKey",
+    keyLabelName = "label_skillDefenseKey",
+    titleLabelName = "label_skillDefenseTitle",
+    cdLabelName = "label_skillDefenseCd",
+    reasonBadgeName = "badge_skillDefenseReason",
+    reasonLabelName = "label_skillDefenseReason",
+    defaultKey = "R",
+    title = "防御",
+    normalColor = STYLE.ICE_CYAN_BORDER_COLOR,
+    pressColor = STYLE.SLOW_ICE_COLOR,
+    callbackKey = "onUseBladeDefense",
+    cdField = "defenseCdRemain",
+    cdTotalField = "defenseCdTotal",
+    cdTotalDefault = Config.BLADE_DEFENSE_COOLDOWN,
+    canField = "canUseDefense",
+    reasonField = "defenseDisabledReason",
+  },
 }
 
 local HudSkillSection = {}
@@ -38,25 +88,26 @@ function HudSkillSection.new()
   self.conns = {}
   self._hudStats = nil
   self._sampledAt = nil
-  self._sampledCdRemain = 0.0
+  self._sampledCdRemain = {}
   return self
 end
 
-function HudSkillSection:init(opts)
-  local world, api, parent, layout = opts.world, opts.api, opts.parent, opts.layout
-  local skillLayout = (layout.hud.skills and layout.hud.skills.attack) or {}
+function HudSkillSection:_init_skill(spec, opts, layout)
+  local world, api, parent = opts.world, opts.api, opts.parent
+  local skillLayout = (layout.hud.skills and layout.hud.skills[spec.layoutKey]) or {}
   local itemW = (skillLayout.size and skillLayout.size.w) or 96
   local itemH = (skillLayout.size and skillLayout.size.h) or itemW
   local enums = api.Enums
+  local isDefense = (spec.id == DEFENSE)
 
   local btn = world:CreateUnit("EUIButton", {
     Parent              = parent,
-    Name                = "btn_skillExpand",
+    Name                = spec.btnName,
     NormalImage         = STYLE.ASSET_CIRCLE,
     PressImage          = STYLE.ASSET_CIRCLE,
     DisableImage        = STYLE.ASSET_CIRCLE,
-    ButtonNormalColor   = UiStyle.ToColor(api, STYLE.ICE_ORANGE_COLOR),
-    ButtonPressColor    = UiStyle.ToColor(api, STYLE.ICE_ORANGE_PRESS_COLOR),
+    ButtonNormalColor   = UiStyle.ToColor(api, spec.normalColor),
+    ButtonPressColor    = UiStyle.ToColor(api, spec.pressColor),
     ButtonDisableColor  = UiStyle.ToColor(api, STYLE.ICE_DEEP_MID_COLOR),
     Disabled            = false,
     Anchor              = UiStyle.ToVector2(api, 0.5, 0.5),
@@ -68,114 +119,145 @@ function HudSkillSection:init(opts)
   })
 
   local mask = world:CreateUnit("EUIProgressTimer", {
-    Parent      = btn,
-    Name        = "mask_skillExpandCd",
-    Image       = STYLE.ASSET_CIRCLE,
-    Color       = UiStyle.ToColor(api, STYLE.ICE_OUTLINE_COLOR),
-    Direction   = enums and enums.EUIProgressDirection and enums.EUIProgressDirection.Normal,
-    Anchor      = UiStyle.ToVector2(api, 0.5, 0.5),
-    Position    = UiStyle.ToVector2(api, itemW * 0.5, itemH * 0.5),
-    Size        = UiStyle.ToVector2(api, itemW, itemH),
-    Percent     = 0,
-    Opacity     = 0.78,
-    Visible     = false,
+    Parent       = btn,
+    Name         = spec.maskName,
+    Image        = STYLE.ASSET_CIRCLE,
+    Color        = UiStyle.ToColor(api, STYLE.ICE_OUTLINE_COLOR),
+    Direction    = enums and enums.EUIProgressDirection and enums.EUIProgressDirection.Normal,
+    Anchor       = UiStyle.ToVector2(api, 0.5, 0.5),
+    Position     = UiStyle.ToVector2(api, itemW * 0.5, itemH * 0.5),
+    Size         = UiStyle.ToVector2(api, itemW, itemH),
+    Percent      = 0,
+    Opacity      = 0.78,
+    Visible      = false,
     TouchEnabled = false,
-    LocalZOrder = 1,
+    LocalZOrder  = 1,
   })
 
   local keyBadge = UiStyle.CreateImage(world, {
-    parent = btn, name = "badge_skillExpandKey", image = STYLE.ASSET_CIRCLE,
+    parent = btn, name = spec.keyBadgeName, image = STYLE.ASSET_CIRCLE,
     color = STYLE.ICE_CYAN_BORDER_COLOR, x = itemW * 0.5, y = itemH * 0.18,
     w = itemW * 0.28, h = itemW * 0.28, touchEnabled = false, zOrder = 4,
   }, api)
   local labelKey = UiStyle.CreateLabel(world, {
-    parent = keyBadge, name = "label_skillExpandKey", text = skillLayout.keyHint or "Q",
+    parent = keyBadge, name = spec.keyLabelName, text = skillLayout.keyHint or spec.defaultKey,
     textColor = STYLE.ICE_DEEP_BG_COLOR, x = itemW * 0.14, y = itemW * 0.14,
     w = itemW * 0.32, h = math.max(20, itemW * 0.3), fontSize = 20, touchEnabled = false, zOrder = 5,
   }, api)
 
   local labelTitle = UiStyle.CreateLabel(world, {
-    parent = btn, name = "label_skillExpandTitle", text = "扩张",
+    parent = btn, name = spec.titleLabelName, text = spec.title,
     textColor = STYLE.ICE_SNOW_TEXT_COLOR, x = itemW * 0.5, y = itemH * 0.46,
     w = itemW * 0.88, h = itemH * 0.36, fontSize = 22, touchEnabled = false, zOrder = 5,
   }, api)
   local labelCd = UiStyle.CreateLabel(world, {
-    parent = btn, name = "label_skillExpandCd", text = "",
-    textColor = STYLE.ICE_GOLD_COLOR, x = itemW * 0.5, y = itemH * 0.46,
+    parent = btn, name = spec.cdLabelName, text = "",
+    textColor = isDefense and STYLE.ICE_SNOW_TEXT_COLOR or STYLE.ICE_GOLD_COLOR,
+    x = itemW * 0.5, y = itemH * 0.46,
     w = itemW * 0.9, h = itemH * 0.42, fontSize = 28, touchEnabled = false, zOrder = 6,
   }, api)
 
   local reasonBadge = UiStyle.CreateImage(world, {
-    parent = btn, name = "badge_skillExpandReason", image = STYLE.ASSET_CIRCLE,
+    parent = btn, name = spec.reasonBadgeName, image = STYLE.ASSET_CIRCLE,
     color = STYLE.ICE_DEEP_BG_COLOR, x = itemW * 0.5, y = itemH * 0.8,
     w = itemW * 0.92, h = itemH * 0.24, visible = false, touchEnabled = false, zOrder = 7,
   }, api)
   local labelReason = UiStyle.CreateLabel(world, {
-    parent = reasonBadge, name = "label_skillExpandReason", text = "",
-    textColor = STYLE.ICE_GOLD_COLOR, x = itemW * 0.46, y = itemH * 0.12,
+    parent = reasonBadge, name = spec.reasonLabelName, text = "",
+    textColor = isDefense and STYLE.ICE_CYAN_BORDER_COLOR or STYLE.ICE_GOLD_COLOR,
+    x = itemW * 0.46, y = itemH * 0.12,
     w = itemW * 0.92, h = math.max(20, itemH * 0.24), fontSize = 20, touchEnabled = false, zOrder = 8,
   }, api)
 
+  local callbackKey = spec.callbackKey
   bind_conn(self.conns, btn.OnClicked, function(player)
-    if opts.onUseBladeExpand then
-      pcall(opts.onUseBladeExpand, player)
+    if opts[callbackKey] then
+      pcall(opts[callbackKey], player)
     end
   end)
 
-  self.nodes.btn_skillExpand = btn
-  self.nodes.mask_skillExpandCd = mask
-  self.nodes.badge_skillExpandKey = keyBadge
-  self.nodes.label_skillExpandKey = labelKey
-  self.nodes.label_skillExpandTitle = labelTitle
-  self.nodes.label_skillExpandCd = labelCd
-  self.nodes.badge_skillExpandReason = reasonBadge
-  self.nodes.label_skillExpandReason = labelReason
+  self.nodes[spec.btnName] = btn
+  self.nodes[spec.maskName] = mask
+  self.nodes[spec.keyBadgeName] = keyBadge
+  self.nodes[spec.keyLabelName] = labelKey
+  self.nodes[spec.titleLabelName] = labelTitle
+  self.nodes[spec.cdLabelName] = labelCd
+  self.nodes[spec.reasonBadgeName] = reasonBadge
+  self.nodes[spec.reasonLabelName] = labelReason
+end
+
+function HudSkillSection:init(opts)
+  local layout = opts.layout
+  for _, spec in ipairs(SKILL_SPECS) do
+    self:_init_skill(spec, opts, layout)
+  end
   self._layoutCache = {}
   self.cache = {}
-  self:apply_layout(layout, api)
-  self:update(nil, nil, api)
+  self:apply_layout(layout, opts.api)
+  self:update(nil, nil, opts.api)
   return self.nodes
 end
 
-function HudSkillSection:_render(hudStats, now, _api)
+function HudSkillSection:_render_skill(spec, s, now)
   local nodes, cache = self.nodes, self.cache
-  local s = hudStats or {}
-  local canUse = s.canUseExpand
-  local reasonCode = s.expandDisabledReason
+  local prefix = spec.prefix
+  local canUse = s[spec.canField]
+  local reasonCode = s[spec.reasonField]
   if canUse == nil then
-    canUse, reasonCode = BladeSkillMath.can_cast_from_status(s, EXPAND)
+    canUse, reasonCode = BladeSkillMath.can_cast_from_status(s, spec.id)
   end
   canUse = (canUse == true)
 
-  local cdRemain = math.max(0.0, s.expandCdRemain or 0.0)
-  if now ~= nil and self._sampledAt ~= nil and now >= self._sampledAt then
-    cdRemain = math.max(0.0, self._sampledCdRemain - (now - self._sampledAt))
+  local cdRemain = math.max(0.0, s[spec.cdField] or 0.0)
+  local sampledCd = self._sampledCdRemain[spec.id]
+  if now ~= nil and self._sampledAt ~= nil and sampledCd ~= nil and now >= self._sampledAt then
+    cdRemain = math.max(0.0, sampledCd - (now - self._sampledAt))
   end
-  local cdTotal = (type(s.expandCdTotal) == "number" and s.expandCdTotal > 0) and s.expandCdTotal or Config.BLADE_EXPAND_COOLDOWN
+  local cdTotalVal = s[spec.cdTotalField]
+  local cdTotal = (type(cdTotalVal) == "number" and cdTotalVal > 0) and cdTotalVal or spec.cdTotalDefault
 
-  set_disabled(cache, "btnDisabled", nodes.btn_skillExpand, not canUse)
+  local btn = nodes[spec.btnName]
+  local mask = nodes[spec.maskName]
+  local labelTitle = nodes[spec.titleLabelName]
+  local labelCd = nodes[spec.cdLabelName]
+  local reasonBadge = nodes[spec.reasonBadgeName]
+  local labelReason = nodes[spec.reasonLabelName]
+
+  set_disabled(cache, prefix .. "Disabled", btn, not canUse)
   local cooling = cdRemain > EPS
   local maskPercent = cooling and math.max(0.0, math.min(100.0, cdRemain / cdTotal * 100.0)) or 0.0
-  set_visible(cache, "maskVisible", nodes.mask_skillExpandCd, cooling)
-  if nodes.mask_skillExpandCd and nodes.mask_skillExpandCd.Percent ~= maskPercent then
-    nodes.mask_skillExpandCd.Percent = maskPercent
+  set_visible(cache, prefix .. "MaskVisible", mask, cooling)
+  if mask and mask.Percent ~= maskPercent then
+    mask.Percent = maskPercent
   end
 
-  set_visible(cache, "titleVisible", nodes.label_skillExpandTitle, not cooling)
-  set_visible(cache, "cdLabelVisible", nodes.label_skillExpandCd, cooling)
-  set_text(cache, "cdLabelText", nodes.label_skillExpandCd, cooling and tostring(math.max(1, math.ceil(cdRemain - EPS))) or "")
+  set_visible(cache, prefix .. "TitleVisible", labelTitle, not cooling)
+  set_visible(cache, prefix .. "CdLabelVisible", labelCd, cooling)
+  set_text(cache, prefix .. "CdLabelText", labelCd, cooling and tostring(math.max(1, math.ceil(cdRemain - EPS))) or "")
 
   local showReason = (not canUse) and type(reasonCode) == "string" and reasonCode ~= ""
-  set_visible(cache, "reasonBadgeVisible", nodes.badge_skillExpandReason, showReason)
-  set_visible(cache, "reasonLabelVisible", nodes.label_skillExpandReason, showReason)
-  set_text(cache, "reasonLabelText", nodes.label_skillExpandReason, showReason and (REASON_LABELS[reasonCode] or "不可用") or "")
+  set_visible(cache, prefix .. "ReasonBadgeVisible", reasonBadge, showReason)
+  set_visible(cache, prefix .. "ReasonLabelVisible", labelReason, showReason)
+  set_text(cache, prefix .. "ReasonLabelText", labelReason, showReason and (REASON_LABELS[reasonCode] or "不可用") or "")
+end
+
+function HudSkillSection:_render(hudStats, now, _api)
+  local s = hudStats or {}
+  for _, spec in ipairs(SKILL_SPECS) do
+    self:_render_skill(spec, s, now)
+  end
 end
 
 function HudSkillSection:update(hudStats, now, api)
   self._hudStats = hudStats or self._hudStats
-  if hudStats and type(hudStats.expandCdRemain) == "number" then
-    self._sampledCdRemain = math.max(0.0, hudStats.expandCdRemain)
-    self._sampledAt = now or hudStats.serverTime
+  if hudStats then
+    local sampledAt = now or hudStats.serverTime
+    for _, spec in ipairs(SKILL_SPECS) do
+      if type(hudStats[spec.cdField]) == "number" then
+        self._sampledCdRemain[spec.id] = math.max(0.0, hudStats[spec.cdField])
+        self._sampledAt = sampledAt
+      end
+    end
   end
   self:_render(self._hudStats, now, api)
 end
@@ -192,31 +274,35 @@ function HudSkillSection:apply_layout(layout, api)
   if not nodes.btn_skillExpand then
     return
   end
-  local skill = (layout.hud.skills and layout.hud.skills.attack) or {}
-  local itemW = (skill.size and skill.size.w) or 96
-  local itemH = (skill.size and skill.size.h) or itemW
   local scale = layout.scale or 1.0
-  local cx = (skill.center and skill.center.x) or 0
-  local cy = (skill.center and skill.center.y) or 0
-
   local fsKey = math.max(20, math.floor(20 * scale + 0.5))
   local fsTitle = math.max(20, math.floor(24 * scale + 0.5))
   local fsCd = math.max(20, math.floor(28 * scale + 0.5))
   local fsReason = math.max(20, math.floor(20 * scale + 0.5))
+  local cache = self._layoutCache
 
-  set_rect(self._layoutCache, "btn_skillExpand", nodes.btn_skillExpand, cx, cy, itemW, itemH, api)
-  set_rect(self._layoutCache, "mask_skillExpandCd", nodes.mask_skillExpandCd, itemW * 0.5, itemH * 0.5, itemW, itemH, api)
-  set_rect(self._layoutCache, "badge_skillExpandKey", nodes.badge_skillExpandKey, itemW * 0.5, itemH * 0.18, itemW * 0.28, itemW * 0.28, api)
-  relayout_label(self._layoutCache, "label_skillExpandKey", nodes.label_skillExpandKey,
-    itemW * 0.14, itemW * 0.14, itemW * 0.32, math.max(20, itemW * 0.3), fsKey, api)
-  relayout_label(self._layoutCache, "label_skillExpandTitle", nodes.label_skillExpandTitle,
-    itemW * 0.5, itemH * 0.46, itemW * 0.88, itemH * 0.36, fsTitle, api)
-  relayout_label(self._layoutCache, "label_skillExpandCd", nodes.label_skillExpandCd,
-    itemW * 0.5, itemH * 0.46, itemW * 0.9, itemH * 0.42, fsCd, api)
-  set_rect(self._layoutCache, "badge_skillExpandReason", nodes.badge_skillExpandReason,
-    itemW * 0.5, itemH * 0.8, itemW * 0.92, itemH * 0.24, api)
-  relayout_label(self._layoutCache, "label_skillExpandReason", nodes.label_skillExpandReason,
-    itemW * 0.46, itemH * 0.12, itemW * 0.92, math.max(20, itemH * 0.24), fsReason, api)
+  for _, spec in ipairs(SKILL_SPECS) do
+    local skill = (layout.hud.skills and layout.hud.skills[spec.layoutKey]) or {}
+    local itemW = (skill.size and skill.size.w) or 96
+    local itemH = (skill.size and skill.size.h) or itemW
+    local cx = (skill.center and skill.center.x) or 0
+    local cy = (skill.center and skill.center.y) or 0
+    local px = spec.prefix
+
+    set_rect(cache, px .. "Btn", nodes[spec.btnName], cx, cy, itemW, itemH, api)
+    set_rect(cache, px .. "Mask", nodes[spec.maskName], itemW * 0.5, itemH * 0.5, itemW, itemH, api)
+    set_rect(cache, px .. "KeyBadge", nodes[spec.keyBadgeName], itemW * 0.5, itemH * 0.18, itemW * 0.28, itemW * 0.28, api)
+    relayout_label(cache, spec.keyLabelName, nodes[spec.keyLabelName],
+      itemW * 0.14, itemW * 0.14, itemW * 0.32, math.max(20, itemW * 0.3), fsKey, api)
+    relayout_label(cache, spec.titleLabelName, nodes[spec.titleLabelName],
+      itemW * 0.5, itemH * 0.46, itemW * 0.88, itemH * 0.36, fsTitle, api)
+    relayout_label(cache, spec.cdLabelName, nodes[spec.cdLabelName],
+      itemW * 0.5, itemH * 0.46, itemW * 0.9, itemH * 0.42, fsCd, api)
+    set_rect(cache, px .. "ReasonBadge", nodes[spec.reasonBadgeName],
+      itemW * 0.5, itemH * 0.8, itemW * 0.92, itemH * 0.24, api)
+    relayout_label(cache, spec.reasonLabelName, nodes[spec.reasonLabelName],
+      itemW * 0.46, itemH * 0.12, itemW * 0.92, math.max(20, itemH * 0.24), fsReason, api)
+  end
 end
 
 function HudSkillSection:destroy()
@@ -226,6 +312,7 @@ function HudSkillSection:destroy()
   self._layoutCache = {}
   self.conns = {}
   self._hudStats = nil
+  self._sampledCdRemain = {}
 end
 
 return HudSkillSection

@@ -462,10 +462,7 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
     z = pos.z,
   })
 
-  local skillEndEv = BladeSkill.terminate_with_event(ctx, victim, Config.BLADE_SKILL.EXPAND, "dead", now)
-  if skillEndEv and fxEvents then
-    fxEvents[#fxEvents + 1] = skillEndEv
-  end
+  BladeSkill.terminate_all_with_events(ctx, victim, "dead", now, fxEvents)
   if victim.isDummy then
     StateMatrix.enter_dead_state(victim)
     victim._lastSnapX = nil
@@ -690,10 +687,7 @@ function CombatSettlement.step_pvp_combat(ctx, now, fxEvents, snapshots, snapByU
         if (p.reforgeEnd or 0.0) <= 0.0 and not p.disableReforge then
           p.reforgeEnd = now + Config.REFORGE_DURATION
         end
-        local endEv = BladeSkill.terminate_with_event(ctx, p, Config.BLADE_SKILL.EXPAND, "shattered", now)
-        if endEv then
-          fxEvents[#fxEvents + 1] = endEv
-        end
+        BladeSkill.terminate_all_with_events(ctx, p, "shattered", now, fxEvents)
       end
       toSync[uid] = true
     end
