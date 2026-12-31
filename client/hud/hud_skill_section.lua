@@ -81,6 +81,20 @@ local SKILL_SPECS = {
 local HudSkillSection = {}
 HudSkillSection.__index = HudSkillSection
 
+for _, spec in ipairs(SKILL_SPECS) do
+  local p = spec.prefix
+  spec.cacheKeys = {
+    disabled = p .. "Disabled",
+    maskVisible = p .. "MaskVisible",
+    titleVisible = p .. "TitleVisible",
+    cdLabelVisible = p .. "CdLabelVisible",
+    cdLabelText = p .. "CdLabelText",
+    reasonBadgeVisible = p .. "ReasonBadgeVisible",
+    reasonLabelVisible = p .. "ReasonLabelVisible",
+    reasonLabelText = p .. "ReasonLabelText",
+  }
+end
+
 function HudSkillSection.new()
   local self = setmetatable({}, HudSkillSection)
   self.nodes = {}
@@ -92,6 +106,9 @@ function HudSkillSection.new()
   self._sampledCdRemain = {}
   self._layout = nil
   self._skillHint = nil
+  self._hintGeoLayout = nil
+  self._hintGeoKind = nil
+  self._hintGeo = nil
   return self
 end
 
@@ -146,18 +163,21 @@ function HudSkillSection:_init_skill(spec, opts, layout)
     parent = keyBadge, name = spec.keyLabelName, text = skillLayout.keyHint or spec.defaultKey,
     textColor = STYLE.ICE_DEEP_BG_COLOR, x = itemW * 0.14, y = itemW * 0.14,
     w = itemW * 0.32, h = math.max(20, itemW * 0.3), fontSize = 20, touchEnabled = false, zOrder = 5,
+    outlineEnabled = true, outlineColor = STYLE.ICE_SNOW_TEXT_COLOR,
   }, api)
 
   local labelTitle = UiStyle.CreateLabel(world, {
     parent = btn, name = spec.titleLabelName, text = spec.title,
     textColor = STYLE.ICE_SNOW_TEXT_COLOR, x = itemW * 0.5, y = itemH * 0.46,
     w = itemW * 0.88, h = itemH * 0.36, fontSize = 22, touchEnabled = false, zOrder = 5,
+    outlineEnabled = true, outlineColor = STYLE.ICE_OUTLINE_COLOR,
   }, api)
   local labelCd = UiStyle.CreateLabel(world, {
     parent = btn, name = spec.cdLabelName, text = "",
     textColor = isDefense and STYLE.ICE_SNOW_TEXT_COLOR or STYLE.ICE_GOLD_COLOR,
     x = itemW * 0.5, y = itemH * 0.46,
     w = itemW * 0.9, h = itemH * 0.42, fontSize = 28, touchEnabled = false, zOrder = 6,
+    outlineEnabled = true, outlineColor = STYLE.ICE_OUTLINE_COLOR,
   }, api)
 
   local reasonBadge = UiStyle.CreateImage(world, {
@@ -170,9 +190,11 @@ function HudSkillSection:_init_skill(spec, opts, layout)
     textColor = isDefense and STYLE.ICE_CYAN_BORDER_COLOR or STYLE.ICE_GOLD_COLOR,
     x = itemW * 0.46, y = itemH * 0.12,
     w = itemW * 0.92, h = math.max(20, itemH * 0.24), fontSize = 20, touchEnabled = false, zOrder = 8,
+    outlineEnabled = true, outlineColor = STYLE.ICE_OUTLINE_COLOR,
   }, api)
 
   local callbackKey = spec.callbackKey
+  UiStyle.BindPressScale(btn, self.conns, api, 0.94)
   bind_conn(self.conns, btn.OnClicked, function(player)
     if opts[callbackKey] then
       pcall(opts[callbackKey], player)
@@ -231,6 +253,9 @@ function HudSkillSection:_hint_geometry(kind)
   if not layout or not layout.hud or not layout.zones then
     return nil
   end
+  if self._hintGeoLayout == layout and self._hintGeoKind == kind and self._hintGeo ~= nil then
+    return self._hintGeo
+  end
   local scale = layout.scale or 1.0
   local zones = layout.zones
   local center = zones.centerClear
@@ -253,17 +278,24 @@ function HudSkillSection:_hint_geometry(kind)
   local upper = (layout.hud.statsPanelCenter and layout.hud.statsPanelSize)
     and (layout.hud.statsPanelCenter.y - layout.hud.statsPanelSize.h * 0.5)
     or (layout.sh or 0)
-  local availH = upper - btnTop - gap
-  local h = math.max(24, math.min(40 * scale, availH > 0 and availH or 40 * scale))
+  local hintCfg = layout.hud.skillHint
+  local hintGap = (hintCfg and hintCfg.gap) or gap
+  local reservedH = (hintCfg and hintCfg.height) or math.min(40 * scale, 34)
+  local availH = upper - btnTop - 2 * hintGap
+  local h = math.min(reservedH, math.max(1, availH))
   local cx = math.min(right - w * 0.5, math.max(left + w * 0.5, btnCx))
-  local cy = btnTop + gap + h * 0.5
-  return {
+  local cy = btnTop + hintGap + h * 0.5
+  local geo = {
     cx = cx,
     cy = cy,
     w = w,
     h = h,
     scale = scale,
   }
+  self._hintGeoLayout = layout
+  self._hintGeoKind = kind
+  self._hintGeo = geo
+  return geo
 end
 
 function HudSkillSection:_render_hint(api)
@@ -324,7 +356,7 @@ end
 
 function HudSkillSection:_render_skill(spec, s, now)
   local nodes, cache = self.nodes, self.cache
-  local prefix = spec.prefix
+  local keys = spec.cacheKeys
   local canUse = s[spec.canField]
   local reasonCode = s[spec.reasonField]
   if canUse == nil then
@@ -347,22 +379,22 @@ function HudSkillSection:_render_skill(spec, s, now)
   local reasonBadge = nodes[spec.reasonBadgeName]
   local labelReason = nodes[spec.reasonLabelName]
 
-  set_disabled(cache, prefix .. "Disabled", btn, not canUse)
+  set_disabled(cache, keys.disabled, btn, not canUse)
   local cooling = cdRemain > EPS
   local maskPercent = cooling and math.max(0.0, math.min(100.0, cdRemain / cdTotal * 100.0)) or 0.0
-  set_visible(cache, prefix .. "MaskVisible", mask, cooling)
+  set_visible(cache, keys.maskVisible, mask, cooling)
   if mask and mask.Percent ~= maskPercent then
     mask.Percent = maskPercent
   end
 
-  set_visible(cache, prefix .. "TitleVisible", labelTitle, not cooling)
-  set_visible(cache, prefix .. "CdLabelVisible", labelCd, cooling)
-  set_text(cache, prefix .. "CdLabelText", labelCd, cooling and tostring(math.max(1, math.ceil(cdRemain - EPS))) or "")
+  set_visible(cache, keys.titleVisible, labelTitle, not cooling)
+  set_visible(cache, keys.cdLabelVisible, labelCd, cooling)
+  set_text(cache, keys.cdLabelText, labelCd, cooling and tostring(math.max(1, math.ceil(cdRemain - EPS))) or "")
 
   local showReason = (not canUse) and type(reasonCode) == "string" and reasonCode ~= ""
-  set_visible(cache, prefix .. "ReasonBadgeVisible", reasonBadge, showReason)
-  set_visible(cache, prefix .. "ReasonLabelVisible", labelReason, showReason)
-  set_text(cache, prefix .. "ReasonLabelText", labelReason, showReason and (REASON_LABELS[reasonCode] or "不可用") or "")
+  set_visible(cache, keys.reasonBadgeVisible, reasonBadge, showReason)
+  set_visible(cache, keys.reasonLabelVisible, labelReason, showReason)
+  set_text(cache, keys.reasonLabelText, labelReason, showReason and (REASON_LABELS[reasonCode] or "不可用") or "")
 end
 
 function HudSkillSection:_render(hudStats, now, api)

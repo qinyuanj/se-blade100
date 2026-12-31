@@ -15,6 +15,7 @@ EuiPrimitives.DEFAULT_FONT_BODY = DEFAULT_FONT_BODY
 local function resolve_api(api)
   return {
     Vector2 = (api and api.Vector2) or _G.Vector2,
+    Vector3 = (api and api.Vector3) or _G.Vector3,
     Vector4 = (api and api.Vector4) or _G.Vector4,
     Color   = (api and api.Color)   or _G.Color,
     Enums   = (api and api.Enums)   or _G.Enums,
@@ -137,6 +138,7 @@ end
 function EuiPrimitives.build_api(ctx)
   local raw = {
     Vector2 = (ctx and ctx.api and ctx.api.Vector2) or (ctx and ctx.Vector2) or _G.Vector2,
+    Vector3 = (ctx and ctx.api and ctx.api.Vector3) or (ctx and ctx.Vector3) or _G.Vector3,
     Vector4 = (ctx and ctx.api and ctx.api.Vector4) or (ctx and ctx.Vector4) or _G.Vector4,
     Color   = (ctx and ctx.api and ctx.api.Color)   or (ctx and ctx.Color)   or _G.Color,
     Enums   = (ctx and ctx.api and ctx.api.Enums)   or (ctx and ctx.Enums)   or _G.Enums,

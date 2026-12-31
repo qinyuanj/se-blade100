@@ -1126,6 +1126,7 @@ local function build_view(self, ctx)
     scrimImage    = STYLE.ASSET_SOLID,
     scrimColor    = STYLE.RESPAWN_SCRIM_COLOR,
     scrimOpacity  = STYLE.RESPAWN_SCRIM_OPACITY,
+    scrimTouchEnabled = false,
     modalImage    = STYLE.ASSET_SOLID,
     panelColor    = STYLE.RESPAWN_PANEL_BG_COLOR,
     stretchArea   = STYLE.SA_PANEL,
@@ -1982,7 +1983,7 @@ local function build_view(self, ctx)
   self.nodes.detailNextBtn = nextHandle.root
   self.nodes.detailCloseBtn = closeHandle.root
   self.nodes.detailConfirmBtn = confirmHandle.root
-  self.nodes.detailCancelBtn = cancelHandle.root
+  self.nodes.detailCancelBtn = detailCancelHandle.root
   self._detailPrevHandle = prevHandle
   self._detailNextHandle = nextHandle
   self._detailCloseHandle = closeHandle
@@ -2244,7 +2245,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     api
   )
 
-  local killCnt = to_int(hud.killCount)
+  local killCnt = math.max(to_int(rs.killCount), to_int(hud.killCount))
   local summaryText = string.format("%d 击杀", killCnt)
   set_dirty(cache, "summaryText", summaryText, nodes.summaryLabel, "Text")
   local streakText = string.format("%d 连杀", preDeathKillStreak)

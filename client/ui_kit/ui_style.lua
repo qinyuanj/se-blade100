@@ -105,7 +105,9 @@ local STYLE = {
 
   -- #237 竞技主题色板（深海蓝底、青色亮边、雪白文字与深色描边）
   ICE_DEEP_BG_COLOR         = make_color(20, 45, 82, 255),
+  ICE_CARD_BG_COLOR         = make_color(20, 45, 82, 232),
   ICE_DEEP_MID_COLOR        = make_color(32, 70, 118, 255),
+  ICE_CARD_PRESS_COLOR      = make_color(32, 70, 118, 245),
   ICE_CYAN_BORDER_COLOR     = make_color(85, 206, 255, 255),
   ICE_SNOW_TEXT_COLOR       = make_color(244, 252, 255, 255),
   ICE_OUTLINE_COLOR         = make_color(8, 20, 40, 255),
@@ -592,12 +594,9 @@ function UiStyle.CreateColorBtn(world, opts, api)
       return
     end
     pcall(function()
-      if resolved.Vector3 and resolved.Vector3.New then
-        root.Scale = resolved.Vector3.New(scaleVal, scaleVal, 1)
-      elseif _G.Vector3 and _G.Vector3.New then
-        root.Scale = _G.Vector3.New(scaleVal, scaleVal, 1)
-      else
-        root.Scale = { x = scaleVal, y = scaleVal, z = 1 }
+      local vec3Api = resolved.Vector3
+      if vec3Api and vec3Api.New then
+        root.Scale = vec3Api.New(scaleVal, scaleVal, 1)
       end
     end)
   end
@@ -641,6 +640,29 @@ function UiStyle.CreateColorBtn(world, opts, api)
     end
   end
   return handle
+end
+
+function UiStyle.BindPressScale(node, conns, api, pressScale)
+  if not node or type(pressScale) ~= "number" then
+    return
+  end
+  local resolved = resolve_api(api)
+  local function applyScale(scaleVal)
+    pcall(function()
+      local vec3Api = resolved.Vector3
+      if vec3Api and vec3Api.New then
+        node.Scale = vec3Api.New(scaleVal, scaleVal, 1)
+      end
+    end)
+  end
+  bind_signal(node.OnTouchBegan, function()
+    if not node.Disabled then
+      applyScale(pressScale)
+    end
+  end, conns)
+  bind_signal(node.OnTouchEnded, function()
+    applyScale(1)
+  end, conns)
 end
 
 local function compute_modal_close_geom(w, h, pad, scale, explicitSize)

@@ -288,7 +288,10 @@ function UiLayout.Compute(sw, sh)
   local miniBoardCenterY = clamp(miniBoardTop - miniBoardH * 0.5, miniBoardH * 0.5, sh - miniBoardH * 0.5)
   local miniBoardBottom = miniBoardTop - miniBoardH
 
-  local upperBudget = math.max(1, upperTopY - (clusterTop + rightItemGap))
+  local skillHintGap = math.max(4, 6 * scale)
+  local skillHintH = clamp(34 * scale, 22, 40 * scale)
+  local skillHintReserve = skillHintH + 2 * skillHintGap
+  local upperBudget = math.max(1, upperTopY - (clusterTop + math.max(rightItemGap, skillHintReserve)))
 
   local idealToggleH = 48 * scale
   local idealStatsPad = 8 * scale
@@ -415,6 +418,7 @@ function UiLayout.Compute(sw, sh)
     statsGridGapX     = statsGridGapX,
     statsGridGapY     = statsGridGapY,
     statsColCenter    = { x = statsGridCenterX, y = statsGridCenterY },
+    skillHint         = { height = skillHintH, gap = skillHintGap },
     statsItemStepY    = statsCellH + statsGridGapY,
     statsItemSize     = { w = statsCellW, h = statsCellH },
     useItemCenter     = { x = useItemCenterX, y = useItemCenterY },
@@ -455,7 +459,7 @@ function UiLayout.Compute(sw, sh)
     },
   }
 
-  local respawnSafeSide = math.max(safeX, leftSysRailX, sw - rightSysRailX)
+  local respawnSafeSide = math.max(safeX, nativeBarW + colGap)
   local availRespawnW = math.max(1, sw - 2 * respawnSafeSide)
   local respawnModalW = math.min(availRespawnW, 2280 * scale)
   local respawnBottomY = math.max(0, safeBottom)

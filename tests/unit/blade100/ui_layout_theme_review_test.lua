@@ -1,0 +1,168 @@
+local Config = require("common.kernel.api").Config
+local ClientInit = require("client.app.api").Bootstrap
+local UiStyle = require("client.ui_kit.api").UiStyle
+local UiLayout = require("client.ui_kit.api").UiLayout
+local RelayoutEnv = require("tests.support.relayout_test_env")
+
+local STYLE = UiStyle.STYLE
+local GOODS_ID = Config.GOODS_ID
+local compute_screen_rect = RelayoutEnv.compute_screen_rect
+local overlap_area = RelayoutEnv.overlap_area
+
+local VIEWPORTS = {
+  { 1920, 1440, "4比3" },
+  { 1920, 1200, "16比10" },
+  { 1920, 1080, "16比9" },
+  { 2280, 1080, "19比9" },
+  { 2402, 1080, "20比9" },
+  { 2560, 1080, "超宽自由" },
+  { 1024, 640, "1024乘640" },
+  { 1024, 576, "1024乘576" },
+}
+
+describe("issue 236 评审修复：画幅布局与主题配色", function()
+  after_each(function()
+    ClientInit.Destroy()
+  end)
+
+  it("硬3 双招提示与展开属性网格及属性详情在各画幅零重叠", function()
+    local fx = RelayoutEnv.make_relayout_env({
+      sw = 1920,
+      sh = 1080,
+      localUserId = "p1",
+      syncCameraOnResize = true,
+    })
+    local client = ClientInit.Init({ env = fx.env })
+    local hudView = client.views.hud
+    hudView:UpdateHud({ canUseExpand = true, canUseDefense = true, expandCdRemain = 0, defenseCdRemain = 0 }, nil, 1.0)
+    hudView:UpdateTutorial({ active = false, skillHint = { kind = "expand", text = "按 Q 使用刀阵扩张" } }, 1.0)
+    assert.is_true(hudView:SetStatsExpanded(true))
+    fx.byName.btn_statPlus_len.OnClicked:Fire("p1")
+
+    for _, vp in ipairs(VIEWPORTS) do
+      fx.set_device_resolution(vp[1], vp[2])
+      fx.frameSignal:Fire()
+      local panel = fx.byName.panel_skillHint
+      assert.is_true(panel.Visible, vp[3] .. " 提示应可见")
+      assert.is_true(fx.byName.panel_statsGrid.Visible, vp[3] .. " 属性网格应展开")
+      assert.is_true(fx.byName.panel_statDetail.Visible, vp[3] .. " 属性详情应可见")
+      local hintRect = compute_screen_rect(panel, fx.rootNode)
+      local gridRect = compute_screen_rect(fx.byName.panel_statsGrid, fx.rootNode)
+      local detailRect = compute_screen_rect(fx.byName.panel_statDetail, fx.rootNode)
+      assert.is_true(hintRect.h >= 20, vp[3] .. " 提示高度保持可读")
+      assert.are.equal(0.0, overlap_area(hintRect, gridRect), vp[3] .. " 提示不压属性网格")
+      assert.are.equal(0.0, overlap_area(hintRect, detailRect), vp[3] .. " 提示不压属性详情")
+    end
+  end)
+
+  it("S-4 复活商城面板与按钮热区避让完整局部原生栏且暗幕不吞两侧触摸", function()
+    local prompts = {}
+    local fx = RelayoutEnv.make_relayout_env({
+      sw = 1920,
+      sh = 1080,
+      localUserId = "p1",
+      commodityService = {
+        GetGoodsInfo = function()
+          return nil
+        end,
+        ShowGoodsPurchasePanel = function(_, player, goodsId)
+          prompts[#prompts + 1] = { userId = player and player.UserId, goodsId = goodsId }
+        end,
+      },
+    })
+    ClientInit.Init({ env = fx.env, sendIntent = function()
+      return true
+    end })
+    local rs = {
+      kind = "respawn_state",
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 8.0,
+      respawnTotal = 16.0,
+      displaySeconds = 8,
+      respawnCount = 0,
+      killCount = 7,
+      permRespawnCharmCount = 0,
+      permStats = {},
+      isPaused = false,
+      pauseRemain = 0,
+    }
+    local scrim = fx.byName.scrim_respawn
+    for _, vp in ipairs(VIEWPORTS) do
+      fx.set_device_resolution(vp[1], vp[2])
+      fx.stateSignal:Fire(rs)
+      fx.frameSignal:Fire()
+      local layout = UiLayout.Compute(vp[1], vp[2])
+      local panelRect = compute_screen_rect(fx.byName.panel_respawnShop, fx.rootNode)
+      assert.is_false(scrim.TouchEnabled, vp[3] .. " 暗幕不开启触摸")
+      assert.is_false(scrim.SwallowTouchEnabled, vp[3] .. " 暗幕不吞触摸")
+      assert.are.equal(0.0, overlap_area(panelRect, layout.zones.topLeftSys), vp[3] .. " 面板避开左上原生包络")
+      assert.are.equal(0.0, overlap_area(panelRect, layout.zones.topRightSys), vp[3] .. " 面板避开右上原生包络")
+      for _, btnName in ipairs({
+        "btn_shop_" .. GOODS_ID.KEEP_RESPAWN,
+        "btn_shop_" .. GOODS_ID.COIN_RESPAWN,
+        "panel_shopCard_" .. GOODS_ID.PERM_CNT,
+      }) do
+        local btnRect = compute_screen_rect(fx.byName[btnName], fx.rootNode)
+        assert.are.equal(0.0, overlap_area(btnRect, layout.zones.topLeftSys), vp[3] .. " " .. btnName .. " 避开左栏")
+        assert.are.equal(0.0, overlap_area(btnRect, layout.zones.topRightSys), vp[3] .. " " .. btnName .. " 避开右栏")
+      end
+    end
+    assert.are.equal("7 击杀", fx.byName.label_respawnSummary.Text, "累计击杀优先读 respawn_state")
+    local beforePrompts = #prompts
+    fx.byName["btn_shop_" .. GOODS_ID.KEEP_RESPAWN].OnClicked:Fire("p1")
+    assert.is_true(#prompts > beforePrompts, "面板内按钮仍可触发")
+  end)
+
+  it("L-2 详情取消节点绑定详情按钮本身", function()
+    local fx = RelayoutEnv.make_relayout_env({ sw = 1920, sh = 1080, localUserId = "p1" })
+    local client = ClientInit.Init({ env = fx.env })
+    local view = client.views.respawn
+    assert.are.equal(fx.byName.btn_shopDetailCancel, view.nodes.detailCancelBtn)
+    assert.are_not.equal(fx.byName.btn_cancelPause, view.nodes.detailCancelBtn)
+  end)
+
+  it("M-5 属性内卡、道具槽与双招圆钮应用深海蓝主题、文字描边与按压缩放", function()
+    local fx = RelayoutEnv.make_relayout_env({ sw = 1920, sh = 1080, localUserId = "p1" })
+    local client = ClientInit.Init({ env = fx.env })
+    local hudView = client.views.hud
+    local heldKey = next(UiStyle.HELD_ITEM_META)
+    hudView:UpdateHud({ heldItem = heldKey, canUseHeldItem = true, canUseExpand = true, canUseDefense = true }, nil, 1.0)
+
+    for _, meta in ipairs(UiStyle.STAT_META) do
+      local inner = fx.byName["panel_stat_" .. meta.key .. "_inner"]
+      assert.are.equal(STYLE.ICE_CARD_BG_COLOR.r, inner.Color.r, meta.key .. " 内卡深海蓝底")
+      assert.is_true((inner.Color.a or 255) < 255, meta.key .. " 内卡半透明底")
+      local nameLabel = fx.byName["label_statName_" .. meta.key]
+      local valLabel = fx.byName["label_stat_" .. meta.key]
+      assert.are.equal(STYLE.ICE_SNOW_TEXT_COLOR.r, nameLabel.TextColor.r, meta.key .. " 名称雪白文字")
+      assert.are.equal(STYLE.ICE_SNOW_TEXT_COLOR.r, valLabel.TextColor.r, meta.key .. " 数值雪白文字")
+      assert.is_true(nameLabel.OutlineEnabled, meta.key .. " 名称描边")
+      assert.is_true(valLabel.OutlineEnabled, meta.key .. " 数值描边")
+    end
+
+    local itemBtn = fx.byName.btn_useHeldItem
+    assert.is_false(itemBtn.Disabled)
+    assert.are_not.equal(STYLE.ASSET_SLOT_WOOD_BG, itemBtn.NormalImage)
+    for _, lname in ipairs({ "label_heldItem", "label_heldKey", "label_heldLock" }) do
+      assert.is_true(fx.byName[lname].OutlineEnabled, lname .. " 开启描边")
+    end
+    itemBtn.OnTouchBegan:Fire("p1")
+    assert.is_not_nil(itemBtn.Scale)
+    assert.is_true(itemBtn.Scale.x < 1.0, "道具按钮按下缩放")
+    itemBtn.OnTouchEnded:Fire("p1")
+    assert.is_near(1.0, itemBtn.Scale.x, 1e-6, "道具按钮松开恢复")
+
+    for _, prefix in ipairs({ "Expand", "Defense" }) do
+      local btn = fx.byName["btn_skill" .. prefix]
+      for _, suffix in ipairs({ "Key", "Title", "Cd", "Reason" }) do
+        assert.is_true(fx.byName["label_skill" .. prefix .. suffix].OutlineEnabled, prefix .. suffix .. " 开启描边")
+      end
+      btn.OnTouchBegan:Fire("p1")
+      assert.is_not_nil(btn.Scale)
+      assert.is_true(btn.Scale.x < 1.0, prefix .. " 按下缩放")
+      btn.OnTouchEnded:Fire("p1")
+      assert.is_near(1.0, btn.Scale.x, 1e-6, prefix .. " 松开恢复")
+    end
+  end)
+end)

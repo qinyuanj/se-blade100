@@ -260,7 +260,7 @@ function HudStatsSection:init(opts)
       parent       = outer,
       name         = pName .. "_inner",
       image        = STYLE.ASSET_SOLID,
-      color        = STYLE.PARCHMENT_BG_COLOR,
+      color        = STYLE.ICE_CARD_BG_COLOR,
       stretchArea  = STYLE.SA_PANEL,
       x            = statW * 0.5,
       y            = statH * 0.5,
@@ -274,7 +274,7 @@ function HudStatsSection:init(opts)
       parent       = inner,
       name         = "btn_statRow_" .. meta.key,
       image        = STYLE.ASSET_SOLID,
-      color        = STYLE.PARCHMENT_BG_COLOR,
+      color        = STYLE.ICE_CARD_BG_COLOR,
       stretchArea  = STYLE.SA_PANEL,
       x            = innerW * 0.35,
       y            = innerH * 0.5,
@@ -306,7 +306,10 @@ function HudStatsSection:init(opts)
       w            = innerW - iconSz - 16 * scale,
       h            = 26 * scale,
       fontSize     = scale_font(STYLE.FONT_MICRO, scale),
-      textColor    = STYLE.TXT_MUTED_COLOR,
+      textColor    = STYLE.ICE_SNOW_TEXT_COLOR,
+      outlineEnabled = true,
+      outlineColor = STYLE.ICE_OUTLINE_COLOR,
+      outlineWidth = 2,
       hAlign       = hAlignLeft,
       touchEnabled = false,
       zOrder       = 2,
@@ -320,7 +323,10 @@ function HudStatsSection:init(opts)
       w            = innerW - 14 * scale,
       h            = 30 * scale,
       fontSize     = scale_font(STYLE.FONT_BADGE, scale),
-      textColor    = STYLE.TXT_INK_COLOR,
+      textColor    = STYLE.ICE_SNOW_TEXT_COLOR,
+      outlineEnabled = true,
+      outlineColor = STYLE.ICE_OUTLINE_COLOR,
+      outlineWidth = 2,
       hAlign       = hAlignLeft,
       touchEnabled = false,
       zOrder       = 2,
@@ -402,8 +408,8 @@ function HudStatsSection:init(opts)
     self.cache[STAT_PLUS_TEXT_KEYS[meta.key]] = "+"
     self.cache[STAT_PLUS_CAPPED_KEYS[meta.key]] = false
 
-    local normalInnerColor = UiStyle.ToColor(api, STYLE.PARCHMENT_BG_COLOR)
-    local pressInnerColor = UiStyle.ToColor(api, STYLE.PARCHMENT_INSET_COLOR)
+    local normalInnerColor = UiStyle.ToColor(api, STYLE.ICE_CARD_BG_COLOR)
+    local pressInnerColor = UiStyle.ToColor(api, STYLE.ICE_CARD_PRESS_COLOR)
     bind_conn(self.conns, rowHotspot.OnTouchBegan, function()
       inner.Color = pressInnerColor
       rowHotspot.Color = pressInnerColor

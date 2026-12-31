@@ -813,6 +813,7 @@ describe("issue-246 招式情境提示：多画幅避让与触屏/键盘/道具�
         btnExpand = RelayoutEnv.compute_screen_rect(fx.byName.btn_skillExpand, fx.rootNode),
         btnDefense = RelayoutEnv.compute_screen_rect(fx.byName.btn_skillDefense, fx.rootNode),
         btnUseItem = RelayoutEnv.compute_screen_rect(fx.byName.btn_useHeldItem, fx.rootNode),
+        statsGrid = RelayoutEnv.compute_screen_rect(fx.byName.panel_statsGrid, fx.rootNode),
       }
       for name, rect in pairs(obstacles) do
         assert.are.equal(0.0, overlap_area(hintRect, rect), tag .. " 不得遮挡 " .. name)
