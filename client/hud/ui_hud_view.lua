@@ -88,7 +88,7 @@ function UiHudView:Init(ctx)
   self._fctDead = false
   self._fctLifeId = nil
 
-  local panelCombatHud = world:CreateUnit("EUILayout", {
+  local panelCombatHud = EuiPrimitives.create_unit(world, "EUILayout", {
     Parent              = rootNode,
     Name                = "panel_combatHud",
     Position            = UiStyle.ToVector2(api, layout.sw * 0.5, layout.sh * 0.5),

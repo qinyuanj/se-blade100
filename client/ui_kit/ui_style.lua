@@ -527,7 +527,7 @@ function UiStyle.CreateLabel(world, opts, api)
     end
   end
 
-  return world:CreateUnit("EUITextLabel", desc)
+  return EuiPrimitives.create_unit(world, "EUITextLabel", desc)
 end
 
 function UiStyle.CreateColorBtn(world, opts, api)
@@ -562,7 +562,7 @@ function UiStyle.CreateColorBtn(world, opts, api)
     desc.LocalZOrder = opts.zOrder
   end
 
-  local root = world:CreateUnit("EUIImage", desc)
+  local root = EuiPrimitives.create_unit(world, "EUIImage", desc)
   local label = nil
   if opts.text ~= nil then
     label = UiStyle.CreateLabel(world, {
@@ -696,7 +696,7 @@ function UiStyle.CreateModalShell(world, opts, api)
   local titleW = math.max(1, w - closeSize * 2 - pad * 2)
 
   -- 根节点使用不透明 EUILayout，将半透明 scrim 与实体 panel 拆为兄弟节点，避免父节点 Opacity 级联透底
-  local mask = world:CreateUnit("EUILayout", {
+  local mask = EuiPrimitives.create_unit(world, "EUILayout", {
     Parent              = opts.parent,
     Name                = opts.maskName or ("mask_" .. baseName),
     Position            = to_vec2(resolved, sw * 0.5, sh * 0.5),
@@ -710,7 +710,7 @@ function UiStyle.CreateModalShell(world, opts, api)
 
   local scrimOpacity = opts.scrimOpacity ~= nil and opts.scrimOpacity or STYLE.MASK_OVERLAY_OPACITY
   local scrimTouch = (opts.scrimTouchEnabled ~= false)
-  local scrim = world:CreateUnit("EUIImage", {
+  local scrim = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent              = mask,
     Name                = opts.scrimName or ("scrim_" .. baseName),
     Image               = opts.scrimImage or STYLE.ASSET_MASK,
@@ -741,9 +741,9 @@ function UiStyle.CreateModalShell(world, opts, api)
   if opts.panelColor ~= nil then
     panelDesc.Color = to_color(resolved, opts.panelColor)
   end
-  local panel = world:CreateUnit("EUIImage", panelDesc)
+  local panel = EuiPrimitives.create_unit(world, "EUIImage", panelDesc)
 
-  local btnClose = world:CreateUnit("EUIButton", {
+  local btnClose = EuiPrimitives.create_unit(world, "EUIButton", {
     Parent       = panel,
     Name         = opts.closeBtnName or ("btn_close_" .. baseName),
     NormalImage  = STYLE.ASSET_BTN_CLOSE,
@@ -861,7 +861,7 @@ function UiStyle.CreateWoodSlot(world, opts, api)
   local slotName = opts.name or "slot_wood"
   local iconScale = opts.iconScale or 0.68
 
-  local root = world:CreateUnit("EUIImage", {
+  local root = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent              = opts.parent,
     Name                = slotName,
     Image               = STYLE.ASSET_SLOT_WOOD_BG,
@@ -874,7 +874,7 @@ function UiStyle.CreateWoodSlot(world, opts, api)
     Visible             = (opts.visible ~= false),
   })
 
-  local border = world:CreateUnit("EUIImage", {
+  local border = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = root,
     Name         = slotName .. "_border",
     Image        = STYLE.ASSET_SLOT_WOOD_BDR,
@@ -886,7 +886,7 @@ function UiStyle.CreateWoodSlot(world, opts, api)
   })
 
   local hasIcon = (opts.iconImage ~= nil and opts.iconImage ~= "")
-  local icon = world:CreateUnit("EUIImage", {
+  local icon = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = root,
     Name         = slotName .. "_icon",
     Image        = hasIcon and opts.iconImage or STYLE.ASSET_SOLID,
@@ -946,7 +946,7 @@ function UiStyle.CreateImage(world, opts, api)
   if opts.zOrder ~= nil then
     desc.LocalZOrder = opts.zOrder
   end
-  return world:CreateUnit("EUIImage", desc)
+  return EuiPrimitives.create_unit(world, "EUIImage", desc)
 end
 
 return UiStyle

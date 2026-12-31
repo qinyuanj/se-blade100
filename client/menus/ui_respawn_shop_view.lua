@@ -1198,7 +1198,7 @@ local function build_view(self, ctx)
     try_cancel_pause(self, false)
   end)
 
-  local leftPanel = world:CreateUnit("EUIImage", {
+  local leftPanel = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = panel,
     Name         = "panel_respawnLeftSection",
     Image        = STYLE.ASSET_SOLID,
@@ -1316,7 +1316,7 @@ local function build_view(self, ctx)
     touchEnabled = false,
   }, api)
 
-  local progBg = world:CreateUnit("EUIImage", {
+  local progBg = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = leftPanel,
     Name         = "img_respawnProgressBg",
     Image        = STYLE.ASSET_SOLID,
@@ -1326,7 +1326,7 @@ local function build_view(self, ctx)
     Size         = UiStyle.ToVector2(api, m.progW, m.progH),
     TouchEnabled = false,
   })
-  local progBar = world:CreateUnit("EUILoadingBar", {
+  local progBar = EuiPrimitives.create_unit(world, "EUILoadingBar", {
     Parent       = progBg,
     Name         = "bar_respawnProgress",
     Image        = STYLE.ASSET_PROGRESS_FILL,
@@ -1341,7 +1341,7 @@ local function build_view(self, ctx)
   self.nodes.progressBg = progBg
   self.nodes.progressBar = progBar
 
-  local pauseBanner = world:CreateUnit("EUIImage", {
+  local pauseBanner = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent              = leftPanel,
     Name                = "panel_pauseLockBanner",
     Image               = STYLE.ASSET_SOLID,
@@ -1357,7 +1357,7 @@ local function build_view(self, ctx)
   bind_conn(self.conns, pauseBanner.OnClicked, function()
     try_cancel_pause(self, true)
   end)
-  local pauseInner = world:CreateUnit("EUIImage", {
+  local pauseInner = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = pauseBanner,
     Name         = "panel_pauseLockInner",
     Image        = STYLE.ASSET_SOLID,
@@ -1370,7 +1370,7 @@ local function build_view(self, ctx)
   self.nodes.pauseBanner = pauseBanner
   self.nodes.pauseInner = pauseInner
 
-  self.nodes.pauseLockIcon = world:CreateUnit("EUIImage", {
+  self.nodes.pauseLockIcon = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = pauseInner,
     Name         = "img_pauseLockIcon",
     Image        = STYLE.ASSET_LOCK,
@@ -1419,7 +1419,7 @@ local function build_view(self, ctx)
   self.nodes.cancelPauseBtn = cancelHandle.root
   self.nodes.cancelPauseHandle = cancelHandle
 
-  local rightPanel = world:CreateUnit("EUIImage", {
+  local rightPanel = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = panel,
     Name         = "panel_respawnRightSection",
     Image        = STYLE.ASSET_SOLID,
@@ -1465,7 +1465,7 @@ local function build_view(self, ctx)
     local defaultBorder = meta.isCharm and STYLE.RESPAWN_CHARM_BORDER_COLOR or STYLE.RESPAWN_CARD_BORDER_COLOR
     local defaultBg = meta.isCharm and STYLE.RESPAWN_CHARM_BG_COLOR or STYLE.RESPAWN_CARD_BG_COLOR
 
-    local cardBorder = world:CreateUnit("EUIImage", {
+    local cardBorder = EuiPrimitives.create_unit(world, "EUIImage", {
       Parent       = rightPanel,
       Name         = "panel_shopCardBorder_" .. goodsId,
       Image        = STYLE.ASSET_SOLID,
@@ -1479,7 +1479,7 @@ local function build_view(self, ctx)
     bind_conn(self.conns, cardBorder.OnClicked, function()
       self:OpenDetail(goodsId)
     end)
-    local cardBg = world:CreateUnit("EUIImage", {
+    local cardBg = EuiPrimitives.create_unit(world, "EUIImage", {
       Parent       = cardBorder,
       Name         = "panel_shopCard_" .. goodsId,
       Image        = STYLE.ASSET_SOLID,
@@ -1533,7 +1533,7 @@ local function build_view(self, ctx)
       touchEnabled = false,
     }, api)
 
-    local totalStrip = world:CreateUnit("EUIImage", {
+    local totalStrip = EuiPrimitives.create_unit(world, "EUIImage", {
       Parent       = cardBg,
       Name         = "panel_shopTotal_" .. goodsId,
       Image        = STYLE.ASSET_SOLID,
@@ -1622,7 +1622,7 @@ local function build_view(self, ctx)
     self.cache.shop[goodsId] = {}
   end
 
-  local lossBorder = world:CreateUnit("EUIImage", {
+  local lossBorder = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = rightPanel,
     Name         = "panel_lossCompareBorder",
     Image        = STYLE.ASSET_SOLID,
@@ -1632,7 +1632,7 @@ local function build_view(self, ctx)
     Size         = UiStyle.ToVector2(api, m.rightLossW, m.rightLossH),
     TouchEnabled = false,
   })
-  local lossCard = world:CreateUnit("EUIImage", {
+  local lossCard = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = lossBorder,
     Name         = "panel_lossCompareCard",
     Image        = STYLE.ASSET_SOLID,
@@ -1802,7 +1802,7 @@ local function build_view(self, ctx)
   }, api)
 
   local dm = m.detail
-  local detailPanel = world:CreateUnit("EUIImage", {
+  local detailPanel = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent              = panel,
     Name                = "panel_shopGoodsDetail",
     Image               = STYLE.ASSET_SOLID,

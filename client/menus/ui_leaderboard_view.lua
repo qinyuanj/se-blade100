@@ -708,7 +708,7 @@ local function build_view(self, ctx)
   local hLeft = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Left or nil
   local hRight = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Right or nil
 
-  local tabStripBg = world:CreateUnit("EUIImage", {
+  local tabStripBg = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = panel,
     Name         = "panel_boardTabsBar",
     Image        = STYLE.ASSET_SOLID,
@@ -749,7 +749,7 @@ local function build_view(self, ctx)
     }, api)
     append_conns(self.conns, btnHandle.conns)
 
-    local accentBar = world:CreateUnit("EUIImage", {
+    local accentBar = EuiPrimitives.create_unit(world, "EUIImage", {
       Parent       = btnHandle.root,
       Name         = "bar_tabAccent_" .. def.key,
       Image        = STYLE.ASSET_SOLID,
@@ -771,7 +771,7 @@ local function build_view(self, ctx)
     self.cache.tabs[def.key] = {}
   end
 
-  local scopeBar = world:CreateUnit("EUIImage", {
+  local scopeBar = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = panel,
     Name         = "panel_scopeBar",
     Image        = STYLE.ASSET_SOLID,
@@ -855,7 +855,7 @@ local function build_view(self, ctx)
   }, api)
 
   -- 列表与空态区域铺设实色底板，避免 ASSET_MODAL_LIGHT 在高画幅下 9-slice 拉伸露出透底横缝
-  local listBg = world:CreateUnit("EUIImage", {
+  local listBg = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = panel,
     Name         = "panel_boardListBg",
     Image        = STYLE.ASSET_SOLID,
@@ -889,13 +889,13 @@ local function build_view(self, ctx)
     listDesc.ListviewGravity = enums.EUIListviewGravity.Left
   end
 
-  local listView = world:CreateUnit("EUIListView", listDesc)
+  local listView = EuiPrimitives.create_unit(world, "EUIListView", listDesc)
   self.nodes.listView = listView
 
   local lblH = math.max(10, m.rH - 4)
   for i = 1, MAX_ROWS do
     local initRowColor = (i % 2 == 0) and STYLE.ICE_ROW_ALT_BG_COLOR or STYLE.ICE_DEEP_BG_COLOR
-    local border = world:CreateUnit("EUIImage", {
+    local border = EuiPrimitives.create_unit(world, "EUIImage", {
       Parent       = listView,
       Name         = "row_board_" .. tostring(i),
       Image        = STYLE.ASSET_SOLID,
@@ -907,7 +907,7 @@ local function build_view(self, ctx)
       TouchEnabled = false,
     })
 
-    local rowBg = world:CreateUnit("EUIImage", {
+    local rowBg = EuiPrimitives.create_unit(world, "EUIImage", {
       Parent       = border,
       Name         = "row_boardBg_" .. tostring(i),
       Image        = STYLE.ASSET_SOLID,
@@ -918,7 +918,7 @@ local function build_view(self, ctx)
       TouchEnabled = false,
     })
 
-    local rankIcon = world:CreateUnit("EUIImage", {
+    local rankIcon = EuiPrimitives.create_unit(world, "EUIImage", {
       Parent       = rowBg,
       Name         = "img_rowRankIcon_" .. tostring(i),
       Image        = STYLE.ASSET_CROWN,

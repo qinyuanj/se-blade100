@@ -58,7 +58,7 @@ function HudItemMiniboardSection:init(opts)
   self.conns = {}
 
   local itemW, itemH = hud.useItemSize.w, hud.useItemSize.h
-  local btnUseHeldItem = world:CreateUnit("EUIButton", {
+  local btnUseHeldItem = EuiPrimitives.create_unit(world, "EUIButton", {
     Parent              = parent,
     Name                = "btn_useHeldItem",
     NormalImage         = STYLE.ASSET_BTN_BLUE,

@@ -183,7 +183,7 @@ local PILL_SLOTS = {
 
 local function create_ring(world, api, parent, name, color, order, percent, opacity)
   local enums = api.Enums
-  return world:CreateUnit("EUIProgressTimer", {
+  return EuiPrimitives.create_unit(world, "EUIProgressTimer", {
     Parent = parent, Name = name, LocalZOrder = order,
     Image = STYLE.ASSET_RING_FILL, Color = UiStyle.ToColor(api, color),
     Direction = enums and enums.EUIProgressDirection and enums.EUIProgressDirection.Normal,
@@ -204,7 +204,7 @@ function HudSurvivalSection:init(opts)
   local world, api, parent = opts.world, opts.api, opts.parent
   local nodes = self.nodes
   local initBladeCount = Config.BASE_BLADE_COUNT or 2
-  local ring = world:CreateUnit("EUILayout", {
+  local ring = EuiPrimitives.create_unit(world, "EUILayout", {
     Name = "panel_hudRing", Parent = parent, TouchEnabled = false, SwallowTouchEnabled = false,
     Anchor = UiStyle.ToVector2(api, 0.5, 0.5), LocalZOrder = 10,
   })
@@ -233,7 +233,7 @@ function HudSurvivalSection:init(opts)
     x = 0, y = 0, w = 1, h = 1, touchEnabled = false, zOrder = 1,
   }, api)
   local progress_dir = api.Enums and api.Enums.EUIProgressDirection and api.Enums.EUIProgressDirection.Normal or nil
-  nodes.bar_selfHealthGhost = world:CreateUnit("EUILoadingBar", {
+  nodes.bar_selfHealthGhost = EuiPrimitives.create_unit(world, "EUILoadingBar", {
     Parent = nodes.img_selfHealthTrack, Name = "bar_selfHealthGhost",
     Image = STYLE.ASSET_PROGRESS_FILL,
     Anchor = UiStyle.ToVector2(api, 0, 0), Position = UiStyle.ToVector2(api, 0, 0),
@@ -241,7 +241,7 @@ function HudSurvivalSection:init(opts)
     Color = UiStyle.ToColor(api, STYLE.HUD_SELF_HEALTH_GHOST_COLOR),
     TouchEnabled = false, LocalZOrder = 1,
   })
-  nodes.bar_selfHealthFill = world:CreateUnit("EUILoadingBar", {
+  nodes.bar_selfHealthFill = EuiPrimitives.create_unit(world, "EUILoadingBar", {
     Parent = nodes.img_selfHealthTrack, Name = "bar_selfHealthFill",
     Image = STYLE.ASSET_PROGRESS_FILL,
     Anchor = UiStyle.ToVector2(api, 0, 0), Position = UiStyle.ToVector2(api, 0, 0),
@@ -365,7 +365,7 @@ function HudSurvivalSection:init(opts)
     x = 0, y = 0, w = 1, h = 1, touchEnabled = false,
   }, api)
   nodes.label_leaderTag = create_text(world, api, nodes.badge_leaderTop, "label_leaderTag", "榜首", STYLE.HUD_TXT_STRONG_COLOR)
-  nodes.panel_reforge = world:CreateUnit("EUILayout", {
+  nodes.panel_reforge = EuiPrimitives.create_unit(world, "EUILayout", {
     Parent = center, Name = "panel_reforge", Visible = false, TouchEnabled = false, SwallowTouchEnabled = false,
     Anchor = UiStyle.ToVector2(api, 0.5, 0.5), LocalZOrder = 4,
   })
@@ -373,7 +373,7 @@ function HudSurvivalSection:init(opts)
   nodes.ring_reforge.Visible = false
   nodes.label_reforge = create_text(world, api, nodes.panel_reforge, "label_reforge", INIT_REFORGE_TEXT, STYLE.BLADE_DUR_LOW_COLOR)
   nodes.label_reforge.Visible = false
-  nodes.fx_reforgeWarn = world:CreateUnit("EUIEffect", {
+  nodes.fx_reforgeWarn = EuiPrimitives.create_unit(world, "EUIEffect", {
     Parent = nodes.panel_reforge, Name = "fx_reforgeWarn", EffectId = STYLE.EFFECT_WARN_LOOP,
     LoopPlay = true, Visible = false, TouchEnabled = false, LocalZOrder = 2,
   })

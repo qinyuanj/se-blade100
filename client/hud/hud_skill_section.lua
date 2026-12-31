@@ -121,7 +121,7 @@ function HudSkillSection:_init_skill(spec, opts, layout)
   local enums = api.Enums
   local isDefense = (spec.id == DEFENSE)
 
-  local btn = world:CreateUnit("EUIButton", {
+  local btn = EuiPrimitives.create_unit(world, "EUIButton", {
     Parent              = parent,
     Name                = spec.btnName,
     NormalImage         = STYLE.ASSET_CIRCLE,
@@ -142,7 +142,7 @@ function HudSkillSection:_init_skill(spec, opts, layout)
   btn.TouchEnabled = true
   btn.SwallowTouchEnabled = true
 
-  local mask = world:CreateUnit("EUIProgressTimer", {
+  local mask = EuiPrimitives.create_unit(world, "EUIProgressTimer", {
     Parent       = btn,
     Name         = spec.maskName,
     Image        = STYLE.ASSET_CIRCLE,

@@ -369,6 +369,21 @@ function EuiPrimitives.set_visible(cache, key, node, visible)
   end
 end
 
+-- SE 部分节点（EUIButton/EUIImage/EUITextLabel 等）在 CreateUnit 参数表中忽略 TouchEnabled，
+-- 统一封装创建后在最后显式写回触摸开关，避免暗幕/纯展示底框意外吞触摸。
+function EuiPrimitives.create_unit(world, className, desc)
+  local node = world:CreateUnit(className, desc)
+  if node ~= nil and desc ~= nil then
+    if desc.TouchEnabled ~= nil then
+      node.TouchEnabled = (desc.TouchEnabled == true)
+    end
+    if desc.SwallowTouchEnabled ~= nil then
+      node.SwallowTouchEnabled = (desc.SwallowTouchEnabled == true)
+    end
+  end
+  return node
+end
+
 function EuiPrimitives.set_disabled(cache, key, node, disabled)
   local v = (disabled == true)
   if node and cache[key] ~= v then
