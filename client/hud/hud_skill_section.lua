@@ -11,6 +11,7 @@ local set_disabled = EuiPrimitives.set_disabled
 local set_text = EuiPrimitives.set_text
 local set_rect = EuiPrimitives.set_rect
 local relayout_label = EuiPrimitives.relayout_label
+local compact_font = EuiPrimitives.compact_font
 local bind_conn = EuiPrimitives.bind_conn
 local disconnect_all = EuiPrimitives.disconnect_all
 
@@ -89,6 +90,8 @@ function HudSkillSection.new()
   self._hudStats = nil
   self._sampledAt = nil
   self._sampledCdRemain = {}
+  self._layout = nil
+  self._skillHint = nil
   return self
 end
 
@@ -191,11 +194,132 @@ function HudSkillSection:init(opts)
   for _, spec in ipairs(SKILL_SPECS) do
     self:_init_skill(spec, opts, layout)
   end
+  local panelSkillHint = UiStyle.CreateImage(opts.world, {
+    parent = opts.parent,
+    name = "panel_skillHint",
+    image = STYLE.ASSET_SOLID,
+    color = STYLE.ICE_DEEP_BG_COLOR,
+    stretchArea = STYLE.SA_PANEL,
+    x = 0, y = 0, w = 1, h = 1,
+    visible = false,
+    touchEnabled = false,
+    swallowTouch = false,
+    zOrder = 16,
+  }, opts.api)
+  local labelSkillHint = UiStyle.CreateLabel(opts.world, {
+    parent = panelSkillHint,
+    name = "label_skillHint",
+    text = "",
+    x = 0, y = 0, w = 1, h = 1,
+    fontSize = 20,
+    textColor = STYLE.ICE_SNOW_TEXT_COLOR,
+    touchEnabled = false,
+    zOrder = 17,
+  }, opts.api)
+  self.nodes.panel_skillHint = panelSkillHint
+  self.nodes.label_skillHint = labelSkillHint
+  self._layout = layout
   self._layoutCache = {}
   self.cache = {}
   self:apply_layout(layout, opts.api)
   self:update(nil, nil, opts.api)
   return self.nodes
+end
+
+function HudSkillSection:_hint_geometry(kind)
+  local layout = self._layout
+  if not layout or not layout.hud or not layout.zones then
+    return nil
+  end
+  local scale = layout.scale or 1.0
+  local zones = layout.zones
+  local center = zones.centerClear
+  local topRight = zones.topRightSys
+  local rightLimit = math.min(
+    topRight and topRight.x1 or (layout.sw or 0),
+    layout.rightSysRailX or (layout.sw or 0)
+  )
+  local gap = math.max(4, 6 * scale)
+  local left = (center and center.x2 or 0) + gap
+  local right = rightLimit - gap
+  local corridorW = math.max(1, right - left)
+  local w = math.min(corridorW, math.max(140, 260 * scale))
+  local key = kind == "defense" and "defense" or "attack"
+  local skill = layout.hud.skills and layout.hud.skills[key]
+  local btnCx = skill and skill.center and skill.center.x or (left + right) * 0.5
+  local btnTop = skill and skill.center and skill.size
+    and (skill.center.y + skill.size.h * 0.5)
+    or 0
+  local upper = (layout.hud.statsPanelCenter and layout.hud.statsPanelSize)
+    and (layout.hud.statsPanelCenter.y - layout.hud.statsPanelSize.h * 0.5)
+    or (layout.sh or 0)
+  local availH = upper - btnTop - gap
+  local h = math.max(24, math.min(40 * scale, availH > 0 and availH or 40 * scale))
+  local cx = math.min(right - w * 0.5, math.max(left + w * 0.5, btnCx))
+  local cy = btnTop + gap + h * 0.5
+  return {
+    cx = cx,
+    cy = cy,
+    w = w,
+    h = h,
+    scale = scale,
+  }
+end
+
+function HudSkillSection:_render_hint(api)
+  local nodes, cache = self.nodes, self.cache
+  local panel = nodes.panel_skillHint
+  local label = nodes.label_skillHint
+  if not panel or not label then
+    return
+  end
+  local hint = self._skillHint
+  local kind = type(hint) == "table" and hint.kind or nil
+  local visible = false
+  local text = ""
+  if kind == "expand" or kind == "defense" then
+    local spec = kind == "expand" and SKILL_SPECS[1] or SKILL_SPECS[2]
+    local s = self._hudStats
+    local canUse = true
+    if s then
+      canUse = s[spec.canField]
+      if canUse == nil then
+        canUse = BladeSkillMath.can_cast_from_status(s, spec.id)
+      end
+      canUse = (canUse == true)
+    end
+    if canUse and type(hint.text) == "string" and hint.text ~= "" then
+      visible = true
+      text = hint.text
+    end
+  end
+  set_visible(cache, "SkillHintVisible", panel, visible)
+  set_visible(cache, "SkillHintLabelVisible", label, visible)
+  if not visible then
+    return
+  end
+  set_text(cache, "SkillHintText", label, text)
+  local geo = self:_hint_geometry(kind)
+  if not geo then
+    return
+  end
+  set_rect(cache, "panelSkillHint", panel, geo.cx, geo.cy, geo.w, geo.h, api)
+  local pad = math.max(8, 12 * geo.scale)
+  local baseFont = compact_font(STYLE.FONT_BODY, geo.scale, 10)
+  local units = EuiPrimitives.estimate_text_width(text, 1)
+  local fitFont = units > 0 and math.floor((geo.w - pad) / units) or baseFont
+  local fontSize = math.max(10, math.min(baseFont, fitFont))
+  relayout_label(
+    cache,
+    "label_skillHint",
+    label,
+    geo.w * 0.5,
+    geo.h * 0.5,
+    math.max(1, geo.w - pad),
+    geo.h,
+    fontSize,
+    api
+  )
 end
 
 function HudSkillSection:_render_skill(spec, s, now)
@@ -241,11 +365,12 @@ function HudSkillSection:_render_skill(spec, s, now)
   set_text(cache, prefix .. "ReasonLabelText", labelReason, showReason and (REASON_LABELS[reasonCode] or "不可用") or "")
 end
 
-function HudSkillSection:_render(hudStats, now, _api)
+function HudSkillSection:_render(hudStats, now, api)
   local s = hudStats or {}
   for _, spec in ipairs(SKILL_SPECS) do
     self:_render_skill(spec, s, now)
   end
+  self:_render_hint(api)
 end
 
 function HudSkillSection:update(hudStats, now, api)
@@ -269,11 +394,19 @@ function HudSkillSection:step(now, api)
   self:_render(self._hudStats, now, api)
 end
 
+function HudSkillSection:update_hint(state, _now, api)
+  self._skillHint = type(state) == "table" and type(state.skillHint) == "table"
+    and state.skillHint
+    or nil
+  self:_render_hint(api)
+end
+
 function HudSkillSection:apply_layout(layout, api)
   local nodes = self.nodes
   if not nodes.btn_skillExpand then
     return
   end
+  self._layout = layout
   local scale = layout.scale or 1.0
   local fsKey = math.max(20, math.floor(20 * scale + 0.5))
   local fsTitle = math.max(20, math.floor(24 * scale + 0.5))
@@ -303,6 +436,7 @@ function HudSkillSection:apply_layout(layout, api)
     relayout_label(cache, spec.reasonLabelName, nodes[spec.reasonLabelName],
       itemW * 0.46, itemH * 0.12, itemW * 0.92, math.max(20, itemH * 0.24), fsReason, api)
   end
+  self:_render_hint(api)
 end
 
 function HudSkillSection:destroy()
@@ -313,6 +447,8 @@ function HudSkillSection:destroy()
   self.conns = {}
   self._hudStats = nil
   self._sampledCdRemain = {}
+  self._layout = nil
+  self._skillHint = nil
 end
 
 return HudSkillSection

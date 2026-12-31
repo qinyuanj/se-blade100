@@ -46,6 +46,21 @@ TutorialState.HINTS = {
 }
 TutorialState.COMBAT_ENGAGE_HINT = "保护结束，开始交战！"
 
+TutorialState.SKILL_HINT = {
+  EXPAND = "expand",
+  DEFENSE = "defense",
+}
+
+TutorialState.SKILL_HINT_TEXT = {
+  [TutorialState.SKILL_HINT.EXPAND] = "点扩张或按 Q，攻击更远的敌人！",
+  [TutorialState.SKILL_HINT.DEFENSE] = "点收刀或按 R，减少拼刀损耗！",
+}
+
+TutorialState.SKILL_HINT_KEY = {
+  [TutorialState.SKILL_HINT.EXPAND] = "Q",
+  [TutorialState.SKILL_HINT.DEFENSE] = "R",
+}
+
 local VALID_STATUS = {
   active = true,
   completed = true,
@@ -85,6 +100,8 @@ function TutorialState.default_state()
     protectionRemain = TutorialState.MAX_PROTECTION_SECONDS,
     rewardClaimed = false,
     guaranteeEnded = false,
+    hintExpandShown = false,
+    hintDefenseShown = false,
   }
 end
 
@@ -136,6 +153,8 @@ function TutorialState.sanitize(raw)
     protectionRemain = remain,
     rewardClaimed = raw.rewardClaimed == true,
     guaranteeEnded = raw.guaranteeEnded == true or raw.rewardClaimed == true,
+    hintExpandShown = raw.hintExpandShown == true,
+    hintDefenseShown = raw.hintDefenseShown == true,
   }
 end
 
@@ -151,6 +170,8 @@ function TutorialState.resolve_for_player(raw, permStats, loadOk)
       protectionRemain = 0.0,
       rewardClaimed = false,
       guaranteeEnded = true,
+      hintExpandShown = false,
+      hintDefenseShown = false,
     }
   end
   local saved = TutorialState.sanitize(raw)
@@ -164,6 +185,8 @@ function TutorialState.resolve_for_player(raw, permStats, loadOk)
       protectionRemain = 0.0,
       rewardClaimed = false,
       guaranteeEnded = true,
+      hintExpandShown = false,
+      hintDefenseShown = false,
     }
   end
   return TutorialState.default_state()
@@ -209,6 +232,8 @@ function TutorialState.snapshot(state)
     protectionRemain = copy.protectionRemain,
     rewardClaimed = copy.rewardClaimed,
     guaranteeEnded = guaranteeEnded,
+    hintExpandShown = copy.hintExpandShown,
+    hintDefenseShown = copy.hintDefenseShown,
     guaranteeActive = active and not copy.rewardClaimed and not guaranteeEnded,
     active = active,
     finished = completed or skipped,

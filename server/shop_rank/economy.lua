@@ -166,6 +166,8 @@ local function tutorials_equal(a, b)
   if ta.status ~= tb.status or ta.step ~= tb.step
     or ta.rewardClaimed ~= tb.rewardClaimed
     or ta.guaranteeEnded ~= tb.guaranteeEnded
+    or ta.hintExpandShown ~= tb.hintExpandShown
+    or ta.hintDefenseShown ~= tb.hintDefenseShown
   then
     return false
   end

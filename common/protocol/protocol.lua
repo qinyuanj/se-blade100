@@ -446,6 +446,15 @@ function Protocol.build_tutorial_payload(state, now, extra)
   end
   local finished = snapshot.finished == true
   local target = type(opts.target) == "table" and opts.target or nil
+  local skillHint = nil
+  if type(opts.skillHint) == "table" and type(opts.skillHint.kind) == "string" then
+    skillHint = {
+      kind = opts.skillHint.kind,
+      skillId = opts.skillHint.skillId,
+      key = opts.skillHint.key,
+      text = opts.skillHint.text,
+    }
+  end
   local step = (type(opts.step) == "string") and opts.step or snapshot.step
   local protectionRemain = (type(opts.protectionRemain) == "number") and opts.protectionRemain or snapshot.protectionRemain
   local hint = opts.hint
@@ -479,6 +488,7 @@ function Protocol.build_tutorial_payload(state, now, extra)
     targetKind = target and target.kind or nil,
     targetId = target and target.id or nil,
     hint = hint,
+    skillHint = skillHint,
     canSkip = canSkip,
     relearnAvailable = finished or snapshot.status == TutorialState.STATUS.SKIPPED,
     hintOnly = opts.hintOnly == true,
