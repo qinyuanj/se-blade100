@@ -608,7 +608,7 @@ function HudStatsSection:_resolve_quote(goodsId)
   return PriceDisplay.normalize_quote(quote)
 end
 
-function HudStatsSection:_detail_metrics(layout)
+function HudStatsSection._detail_metrics(layout)
   local hud = layout.hud
   local scale = layout.scale
   local w = hud.statsPanelSize.w
@@ -684,7 +684,7 @@ function HudStatsSection:_apply_detail_layout(layout, api)
   local nodes = self.nodes
   local layoutCache = self._layoutCache
   local hud = layout.hud
-  local m = self:_detail_metrics(layout)
+  local m = HudStatsSection._detail_metrics(layout)
   local center = hud.statsPanelCenter
   set_rect(layoutCache, "statDetail", nodes.panel_statDetail, center.x, center.y, m.w, m.h, api)
   set_rect(layoutCache, "statDetailBg", nodes.panel_statDetailBg, m.w * 0.5, m.h * 0.5, m.innerW, m.innerH, api)
