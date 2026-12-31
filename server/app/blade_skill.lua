@@ -18,13 +18,20 @@ end
 
 local function has_tracked_work(player, now)
   local active = player.skillActive
-  local cds = player.skillCooldowns
-  local cdMap = player._skillLastHudCdSecMap
   for i = 1, #SKILL_IDS do
     local skillId = SKILL_IDS[i]
     if active and active[skillId] ~= nil then
       return true
     end
+  end
+  -- AI 没有客户端冷却秒数 HUD；无生效双招后无需在冷却期逐拍驻留跟踪
+  if player.isBot then
+    return false
+  end
+  local cds = player.skillCooldowns
+  local cdMap = player._skillLastHudCdSecMap
+  for i = 1, #SKILL_IDS do
+    local skillId = SKILL_IDS[i]
     if (cds and (cds[skillId] or 0.0) > now) or (cdMap and (cdMap[skillId] or 0) > 0) then
       return true
     end
@@ -123,13 +130,17 @@ function BladeSkill.cast(ctx, player, skillId, now)
   local activeEnd = now + profile.duration
   player.skillCooldowns[skillId] = cdEnd
   player.skillActive[skillId] = { startAt = now, endAt = activeEnd }
-  player._skillLastHudCdSecMap = player._skillLastHudCdSecMap or {}
-  player._skillLastHudCdSecMap[skillId] = math.ceil(profile.cooldown - 1e-6)
+  if not player.isBot then
+    player._skillLastHudCdSecMap = player._skillLastHudCdSecMap or {}
+    player._skillLastHudCdSecMap[skillId] = math.ceil(profile.cooldown - 1e-6)
+  end
   Stats.sync_effective_blade_length(player, now)
 
   SyncBroadcast.sync_player(ctx, player, now)
   player._bladeSkillLastExpandEnd = BladeSkillMath.get_active_end(player, SKILL_IDS[1], now)
   player._bladeSkillLastDefenseEnd = BladeSkillMath.get_active_end(player, SKILL_IDS[2], now)
+  player._bladeSkillLastLength = player.stats and player.stats.bladeLength or nil
+  player._bladeSkillLastBase = player.stats and player.stats.baseBladeLength or nil
   SyncBroadcast.send_hud(ctx, player, now)
   local ev = make_skill_event(ctx, Protocol.FX_EVENT_TYPE.BLADE_SKILL_STARTED, player, skillId, now,
     nil, activeEnd, cdEnd, profile.duration)
@@ -170,10 +181,14 @@ function BladeSkill.step_all(ctx, now)
     if player then
       local playerDirty = false
       local hudDirty = false
+      local hadActiveEntry = false
       for _, skillId in ipairs(SKILL_IDS) do
         local terminatedReason = nil
         local activeRec = BladeSkillMath.get_raw_active(player, skillId, now)
         local hasActiveEntry = player.skillActive and player.skillActive[skillId] ~= nil
+        if hasActiveEntry then
+          hadActiveEntry = true
+        end
         if hasActiveEntry then
           if player.state ~= Config.PLAYER_STATE.ALIVE then
             terminatedReason = "dead"
@@ -194,41 +209,45 @@ function BladeSkill.step_all(ctx, now)
           hudDirty = true
         end
 
-        local cdEnd = BladeSkillMath.get_cooldown_end(player, skillId)
-        local cdRemain = math.max(0.0, cdEnd - now)
-        local cdSec = math.ceil(cdRemain - 1e-6)
-        local cdMap = player._skillLastHudCdSecMap
-        if not cdMap then
-          cdMap = {}
-          player._skillLastHudCdSecMap = cdMap
-        end
-        if cdSec ~= cdMap[skillId] then
-          cdMap[skillId] = cdSec
-          hudDirty = true
-          if cdSec == 0 then
-            playerDirty = true
+        if not player.isBot then
+          local cdEnd = BladeSkillMath.get_cooldown_end(player, skillId)
+          local cdRemain = math.max(0.0, cdEnd - now)
+          local cdSec = math.ceil(cdRemain - 1e-6)
+          local cdMap = player._skillLastHudCdSecMap
+          if not cdMap then
+            cdMap = {}
+            player._skillLastHudCdSecMap = cdMap
+          end
+          if cdSec ~= cdMap[skillId] then
+            cdMap[skillId] = cdSec
+            hudDirty = true
+            if cdSec == 0 then
+              playerDirty = true
+            end
           end
         end
       end
-      local _, prevBase = Stats.sync_effective_blade_length(player, now)
-      local newLength = player.stats and player.stats.bladeLength
-      if player._bladeSkillLastLength ~= nil and player._bladeSkillLastLength ~= newLength then
-        playerDirty = true
-      elseif player._bladeSkillLastBase ~= nil and player._bladeSkillLastBase ~= prevBase then
-        playerDirty = true
-      end
-      local expandEnd = BladeSkillMath.get_active_end(player, SKILL_IDS[1], now)
-      local defenseEnd = BladeSkillMath.get_active_end(player, SKILL_IDS[2], now)
-      if player._bladeSkillLastExpandEnd ~= expandEnd or player._bladeSkillLastDefenseEnd ~= defenseEnd then
-        playerDirty = true
+      if hadActiveEntry or player._bladeSkillLastLength == nil then
+        local _, prevBase = Stats.sync_effective_blade_length(player, now)
+        local newLength = player.stats and player.stats.bladeLength
+        if player._bladeSkillLastLength ~= nil and player._bladeSkillLastLength ~= newLength then
+          playerDirty = true
+        elseif player._bladeSkillLastBase ~= nil and player._bladeSkillLastBase ~= prevBase then
+          playerDirty = true
+        end
+        local expandEnd = BladeSkillMath.get_active_end(player, SKILL_IDS[1], now)
+        local defenseEnd = BladeSkillMath.get_active_end(player, SKILL_IDS[2], now)
+        if player._bladeSkillLastExpandEnd ~= expandEnd or player._bladeSkillLastDefenseEnd ~= defenseEnd then
+          playerDirty = true
+        end
+        player._bladeSkillLastLength = newLength
+        player._bladeSkillLastBase = prevBase
+        player._bladeSkillLastExpandEnd = expandEnd
+        player._bladeSkillLastDefenseEnd = defenseEnd
       end
       if playerDirty then
         SyncBroadcast.sync_player(ctx, player, now)
       end
-      player._bladeSkillLastLength = newLength
-      player._bladeSkillLastBase = prevBase
-      player._bladeSkillLastExpandEnd = expandEnd
-      player._bladeSkillLastDefenseEnd = defenseEnd
       if hudDirty then
         SyncBroadcast.send_hud(ctx, player, now)
       end
