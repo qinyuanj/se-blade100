@@ -443,6 +443,15 @@ function Protocol.build_tutorial_payload(state, now, extra)
   local active = snapshot.active == true
   local finished = snapshot.finished == true
   local target = type(opts.target) == "table" and opts.target or nil
+  local skillHint = nil
+  if type(opts.skillHint) == "table" and type(opts.skillHint.kind) == "string" then
+    skillHint = {
+      kind = opts.skillHint.kind,
+      skillId = opts.skillHint.skillId,
+      key = opts.skillHint.key,
+      text = opts.skillHint.text,
+    }
+  end
   return {
     kind = "tutorial_progress",
     serverTime = now or 0.0,
@@ -462,6 +471,7 @@ function Protocol.build_tutorial_payload(state, now, extra)
     targetKind = target and target.kind or nil,
     targetId = target and target.id or nil,
     hint = TutorialState.hint_for(snapshot.step),
+    skillHint = skillHint,
     canSkip = active,
     relearnAvailable = finished or snapshot.status == TutorialState.STATUS.SKIPPED,
     hintOnly = opts.hintOnly == true,

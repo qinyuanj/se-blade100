@@ -3,8 +3,10 @@ local Config = Kernel.Config
 local Geometry = Kernel.Geometry
 local SpatialTopology = Kernel.SpatialTopology
 local TutorialState = Kernel.TutorialState
+local BladeSkillMath = Kernel.BladeSkillMath
 local Protocol = require("common.protocol.api").Protocol
 local SyncBroadcast = require("server.app.sync_broadcast")
+local StateMatrix = require("server.core.api").StateMatrix
 
 local Tutorial = {}
 local mark_tutorial_dirty
@@ -650,6 +652,157 @@ local function consume_protection(player, now)
   return after <= 0.0, after ~= before
 end
 
+local function has_blade_add_experience(state)
+  if not state or state.status == TutorialState.STATUS.UNAVAILABLE then
+    return false
+  end
+  if TutorialState.is_active(state) and (state.protectionRemain or 0.0) > 0.0 then
+    return false
+  end
+  return TutorialState.step_index(state.step) >= TutorialState.STEP_INDEX[TutorialState.STEP.COMBAT]
+end
+
+local function can_show_skill_hint(player, skillId, now)
+  local ok = BladeSkillMath.can_cast(player, skillId, now)
+  return ok == true
+end
+
+local function find_expand_situation(ctx, player, now)
+  local px, py, pz = get_player_pos(ctx, player.userId)
+  if px == nil or pz == nil then
+    return false
+  end
+  local stats = player.stats
+  if not stats then
+    return false
+  end
+  local ownBody = stats.bodyRadius or Config.BODY_RADIUS
+  local baseLen = stats.baseBladeLength or stats.bladeLength or Config.BASE_BLADE_LENGTH
+  local normalReach = ownBody + baseLen
+  local expandedReach = normalReach + Config.BLADE_EXPAND_BONUS_LENGTH
+  for uid, other in pairs(ctx.players or {}) do
+    if uid ~= player.userId and other.state == Config.PLAYER_STATE.ALIVE and other.stats then
+      local ox, oy, oz = get_player_pos(ctx, uid)
+      if ox ~= nil and oz ~= nil and math.abs((oy or py) - py) <= Config.MAX_HEIGHT_DIFF then
+        local otherBody = other.stats.bodyRadius or Config.BODY_RADIUS
+        local normalTargetReach = normalReach + otherBody
+        local expandedTargetReach = expandedReach + otherBody
+        local dx, dz = ox - px, oz - pz
+        local dist = math.sqrt(dx * dx + dz * dz)
+        if dist > normalTargetReach + 1e-6
+          and dist <= expandedTargetReach + 1e-6
+          and not StateMatrix.is_protected(other, now)
+          and not StateMatrix.is_invulnerable(other, now)
+        then
+          return true
+        end
+      end
+    end
+  end
+  return false
+end
+
+local function total_alive_durability(player)
+  local total = 0
+  local count = player and player.stats and player.stats.bladeCount or 0
+  for i = 1, count do
+    local dur = player.blades and player.blades[i] or 0
+    if dur > 0 then
+      total = total + dur
+    end
+  end
+  return total
+end
+
+local function find_defense_situation(ctx, player, now)
+  local px, py, pz = get_player_pos(ctx, player.userId)
+  if px == nil or pz == nil then
+    return false
+  end
+  local stats = player.stats
+  if not stats then
+    return false
+  end
+  local ownBody = stats.bodyRadius or Config.BODY_RADIUS
+  local baseLen = stats.baseBladeLength or stats.bladeLength or Config.BASE_BLADE_LENGTH
+  local normalReach = ownBody + baseLen
+  local ownDurability = total_alive_durability(player)
+  for uid, other in pairs(ctx.players or {}) do
+    if uid ~= player.userId and other.state == Config.PLAYER_STATE.ALIVE and other.stats then
+      local ox, oy, oz = get_player_pos(ctx, uid)
+      if ox ~= nil and oz ~= nil and math.abs((oy or py) - py) <= Config.MAX_HEIGHT_DIFF then
+        local otherBody = other.stats.bodyRadius or Config.BODY_RADIUS
+        local dx, dz = ox - px, oz - pz
+        local dist = math.sqrt(dx * dx + dz * dz)
+        local normalTargetReach = normalReach + otherBody
+        if BladeSkillMath.count_alive_blades(other) > 0
+          and not StateMatrix.is_protected(other, now)
+          and not StateMatrix.is_invulnerable(other, now)
+        then
+          if dist <= normalTargetReach + 0.8 + 1e-6 then
+            return true
+          end
+          if dist <= normalTargetReach + 1.5 + 1e-6
+            and ownDurability > 0
+            and total_alive_durability(other) > ownDurability
+          then
+            return true
+          end
+        end
+      end
+    end
+  end
+  return false
+end
+
+local function step_skill_hint(ctx, player, now)
+  local state = player.tutorial
+  local prev = player._skillHint
+  local prevKind = type(prev) == "table" and prev.kind or nil
+  local expandReady = false
+  local defenseReady = false
+  if has_blade_add_experience(state) then
+    expandReady = can_show_skill_hint(player, Config.BLADE_SKILL.EXPAND, now)
+      and find_expand_situation(ctx, player, now)
+    defenseReady = can_show_skill_hint(player, Config.BLADE_SKILL.DEFENSE, now)
+      and find_defense_situation(ctx, player, now)
+  end
+
+  local nextKind = nil
+  local prevStillValid = (prevKind == TutorialState.SKILL_HINT.EXPAND and expandReady and state.hintExpandShown)
+    or (prevKind == TutorialState.SKILL_HINT.DEFENSE and defenseReady and state.hintDefenseShown)
+  if prevStillValid then
+    nextKind = prevKind
+  elseif defenseReady and not state.hintDefenseShown then
+    nextKind = TutorialState.SKILL_HINT.DEFENSE
+  elseif expandReady and not state.hintExpandShown then
+    nextKind = TutorialState.SKILL_HINT.EXPAND
+  end
+  if nextKind == prevKind then
+    return
+  end
+  if nextKind == nil then
+    player._skillHint = nil
+  else
+    local isDefense = nextKind == TutorialState.SKILL_HINT.DEFENSE
+    if isDefense then
+      state.hintDefenseShown = true
+    else
+      state.hintExpandShown = true
+    end
+    mark_tutorial_dirty(ctx, player)
+    player._skillHint = {
+      kind = nextKind,
+      skillId = isDefense and Config.BLADE_SKILL.DEFENSE or Config.BLADE_SKILL.EXPAND,
+      key = TutorialState.SKILL_HINT_KEY[nextKind],
+      text = TutorialState.SKILL_HINT_TEXT[nextKind],
+    }
+  end
+  Tutorial.notify(ctx, player, now, {
+    event = nextKind == nil and "skill_hint_cleared" or "skill_hint",
+  })
+end
+
 mark_tutorial_dirty = function(ctx, player)
   player.tutorialDirty = true
   if ctx.economy and ctx.economy.mark_dirty then
@@ -731,6 +884,7 @@ function Tutorial.step_tick(ctx, now)
           player._tutorialLastClockAt = nil
         end
       end
+      step_skill_hint(ctx, player, now)
     end
   end
 end
@@ -738,6 +892,11 @@ end
 function Tutorial.on_intent(ctx, player, kind, now)
   if kind == Config.INTENT_KIND.RELEARN_TUTORIAL then
     local state = player.tutorial
+    if state then
+      state.hintExpandShown = false
+      state.hintDefenseShown = false
+    end
+    player._skillHint = nil
     Tutorial.notify(ctx, player, now, {
       event = "relearn_hint",
       hintOnly = true,
@@ -794,6 +953,9 @@ function Tutorial.notify(ctx, player, now, extra)
     end
   end
   opts.target = build_target_payload(ctx, player)
+  if opts.skillHint == nil then
+    opts.skillHint = player._skillHint
+  end
   sendUi(player.userId, Protocol.build_tutorial_payload(player.tutorial, now, opts))
 end
 

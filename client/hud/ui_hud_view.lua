@@ -393,6 +393,7 @@ function UiHudView:UpdateTutorial(state, now)
     self._itemMiniboard:set_hidden(active)
   end
   self._tutorial:update(state, now)
+  self._skill:update_hint(state, now, self.api)
 end
 
 function UiHudView:SetCombatHudSuppressed(suppressed)
