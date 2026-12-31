@@ -54,6 +54,20 @@ VisualAssets.KILL_CALLOUT = {
   outlineWidth = 3,
 }
 
+VisualAssets.DAMAGED_BAR = {
+  offsetY = 2.72,
+  width = 120,
+  height = 14,
+  borderWidth = 2,
+  image = "official://image/11017",
+  bgColor = { r = 20, g = 45, b = 82, a = 255 },
+  fillColor = { r = 255, g = 73, b = 92, a = 255 },
+  nearDistance = 15.0,
+  maxCount = 6,
+  holdDuration = 3.0,
+  fadeDuration = 0.5,
+}
+
 VisualAssets.HELD_ITEM_OFFSET_Y = 2.55
 VisualAssets.HELD_ITEM_SCALE = 0.55
 VisualAssets.HELD_ITEM_VISUALS = {

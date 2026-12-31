@@ -4,13 +4,13 @@ local Protocol = require("common.protocol.api").Protocol
 local UiStyle = require("client.ui_kit.api").UiStyle
 local UiLayout = require("client.ui_kit.api").UiLayout
 local EuiPrimitives = require("client.ui_kit.api").EuiPrimitives
+local PriceDisplay = require("client.ui_kit.api").PriceDisplay
 
 local UiRespawnShopView = {}
 UiRespawnShopView.__index = UiRespawnShopView
 
 local STYLE = UiStyle.STYLE
 local GOODS_ID = Config.GOODS_ID
-local CURRENCY_META = UiStyle.CURRENCY_META
 
 local SHOP_GOODS_ORDER = {
   GOODS_ID.PERM_LV,
@@ -561,17 +561,47 @@ local function apply_top_layout(nodes, m, api, layoutCache)
   relayout_color_btn(layoutCache, "cancelPauseHandle", nodes.cancelPauseHandle, m.cancelX, m.pInH * 0.5, m.cancelW, m.cancelH, m.fsPause, api)
 end
 
-local function apply_cta_title_layout(layoutCache, keyPrefix, titleNode, cm, hasIcon, api)
-  local titleX = hasIcon and cm.titleX or cm.subX
-  local titleW = hasIcon and cm.titleW or cm.subW
-  relayout_label(layoutCache, keyPrefix .. "_title", titleNode, titleX, cm.titleY, titleW, cm.titleH, cm.titleFs, api)
+local function apply_cta_price_row(layoutCache, keyPrefix, titleNode, priceHandle, btnW, cm, subNode, api)
+  local rowLayout = PriceDisplay.compute_row_layout(titleNode.Text or "", priceHandle.quote, {
+    w = btnW,
+    h = cm.titleH,
+    y = cm.titleY,
+    fontSize = cm.titleFs,
+  })
+  relayout_label(
+    layoutCache,
+    keyPrefix .. "_title",
+    titleNode,
+    rowLayout.titleX,
+    rowLayout.titleY,
+    rowLayout.titleW,
+    rowLayout.titleH,
+    rowLayout.titleFontSize,
+    api
+  )
+  priceHandle:relayout(rowLayout, api)
+  relayout_label(layoutCache, keyPrefix .. "_sub", subNode, cm.subX, cm.subY, cm.subW, cm.subH, cm.subFs, api)
 end
 
-local function apply_cta_inner_layout(layoutCache, keyPrefix, iconNode, titleNode, subNode, cm, api)
-  local hasIcon = iconNode and iconNode.Visible ~= false
-  set_rect(layoutCache, keyPrefix .. "_icon", iconNode, cm.iconX, cm.iconY, cm.iconSz, cm.iconSz, api)
-  apply_cta_title_layout(layoutCache, keyPrefix, titleNode, cm, hasIcon, api)
-  relayout_label(layoutCache, keyPrefix .. "_sub", subNode, cm.subX, cm.subY, cm.subW, cm.subH, cm.subFs, api)
+local function apply_card_price_row(layoutCache, keyPrefix, card, m, api)
+  local rowLayout = PriceDisplay.compute_row_layout(card.buyLabel.Text or "", card.priceHandle.quote, {
+    w = m.buyBtnW,
+    h = m.buyBtnH,
+    y = m.buyBtnH * 0.5,
+    fontSize = m.fsCardBuy,
+  })
+  relayout_label(
+    layoutCache,
+    keyPrefix .. "_buyLbl",
+    card.buyLabel,
+    rowLayout.titleX,
+    rowLayout.titleY,
+    rowLayout.titleW,
+    rowLayout.titleH,
+    rowLayout.titleFontSize,
+    api
+  )
+  card.priceHandle:relayout(rowLayout, api)
 end
 
 local function apply_mid_layout(nodes, m, api, layoutCache)
@@ -596,7 +626,8 @@ local function apply_mid_layout(nodes, m, api, layoutCache)
       set_rect(layoutCache, kp .. "_totalStrip", card.totalStrip, m.cW * 0.5, m.totalStripY, m.totalStripW, m.totalStripH, api)
       relayout_label(layoutCache, kp .. "_totalLbl", card.totalLabel, m.totalStripW * 0.5, m.stripTopRowY, m.totalLabelW, m.stripRowH, m.fsCardTotal, api)
       relayout_label(layoutCache, kp .. "_preDeathLbl", card.preDeathLabel, m.totalStripW * 0.5, m.stripBotRowY, m.totalLabelW, m.stripRowH, m.fsCardTotal, api)
-      relayout_color_btn(layoutCache, kp .. "_buy", card.buyHandle, m.cW * 0.5, m.buyBtnY, m.buyBtnW, m.buyBtnH, m.fsCardBuy, api)
+      set_rect(layoutCache, kp .. "_buy_root", card.buyHandle.root, m.cW * 0.5, m.buyBtnY, m.buyBtnW, m.buyBtnH, api)
+      apply_card_price_row(layoutCache, kp, card, m, api)
     end
   end
 
@@ -612,11 +643,11 @@ local function apply_bottom_layout(nodes, m, api, layoutCache)
   set_rect(layoutCache, "bottomSection", nodes.bottomSection, m.w * 0.5, m.botSec.y, m.innerW, m.botSec.h, api)
 
   relayout_color_btn(layoutCache, "coinHandle", nodes.coinHandle, m.leftCtaW * 0.5, m.ctaH * 0.5, m.leftCtaW, m.ctaH, nil, api)
-  apply_cta_inner_layout(layoutCache, "coinCta", nodes.coinIcon, nodes.coinTitleLabel, nodes.autoRespawnLabel, m.coinCta, api)
+  apply_cta_price_row(layoutCache, "coinCta", nodes.coinTitleLabel, nodes.coinPrice, m.leftCtaW, m.coinCta, nodes.autoRespawnLabel, api)
 
   local keepX = m.leftCtaW + m.ctaGap + m.rightCtaW * 0.5
   relayout_color_btn(layoutCache, "keepHandle", nodes.keepHandle, keepX, m.ctaH * 0.5, m.rightCtaW, m.ctaH, nil, api)
-  apply_cta_inner_layout(layoutCache, "keepCta", nodes.keepIcon, nodes.keepTitleLabel, nodes.keepDescLabel, m.keepCta, api)
+  apply_cta_price_row(layoutCache, "keepCta", nodes.keepTitleLabel, nodes.keepPrice, m.rightCtaW, m.keepCta, nodes.keepDescLabel, api)
 end
 
 local function apply_layout_to_nodes(self, layout)
@@ -1067,6 +1098,14 @@ local function build_view(self, ctx)
       end,
     }, api)
     append_conns(self.conns, buyHandle.conns)
+    local priceHandle = PriceDisplay.create(world, {
+      parent = buyHandle.root,
+      namePrefix = "price_shop_" .. goodsId,
+      iconName = "img_priceIcon_" .. goodsId,
+      amountLabelName = "label_priceAmount_" .. goodsId,
+      fontSize = m.fsCardBuy,
+      textColor = STYLE.RESPAWN_BUY_OPEN_TXT_COLOR,
+    }, api)
 
     self.nodes.shopCards[goodsId] = {
       border         = cardBorder,
@@ -1080,6 +1119,9 @@ local function build_view(self, ctx)
       buyBtn         = buyHandle.root,
       buyLabel       = buyHandle.label,
       buyHandle      = buyHandle,
+      priceHandle    = priceHandle,
+      priceIcon      = priceHandle.icon,
+      priceLabel     = priceHandle.amountLabel,
       defaultBorder  = defaultBorder,
       defaultBg      = defaultBg,
     }
@@ -1175,15 +1217,17 @@ local function build_view(self, ctx)
   self.nodes.coinHandle = coinHandle
 
   local cm = m.coinCta
-  self.nodes.coinIcon = world:CreateUnit("EUIImage", {
-    Parent       = coinBtn,
-    Name         = "img_coinGalleryIcon",
-    Image        = STYLE.ASSET_GALLERY_COIN,
-    Position     = UiStyle.ToVector2(api, cm.iconX, cm.iconY),
-    Size         = UiStyle.ToVector2(api, cm.iconSz, cm.iconSz),
-    Visible      = false,
-    TouchEnabled = false,
-  })
+  local coinPrice = PriceDisplay.create(world, {
+    parent = coinBtn,
+    namePrefix = "price_coin_respawn",
+    iconName = "img_priceIcon_" .. GOODS_ID.COIN_RESPAWN,
+    amountLabelName = "label_priceAmount_" .. GOODS_ID.COIN_RESPAWN,
+    fontSize = cm.titleFs,
+    textColor = STYLE.RESPAWN_CTA_BLUE_TXT_COLOR,
+  }, api)
+  self.nodes.coinPrice = coinPrice
+  self.nodes.coinIcon = coinPrice.icon
+  self.nodes.coinPriceLabel = coinPrice.amountLabel
   self.nodes.coinTitleLabel = UiStyle.CreateLabel(world, {
     parent       = coinBtn,
     name         = "label_coinCardTitle",
@@ -1233,15 +1277,17 @@ local function build_view(self, ctx)
   self.nodes.keepHandle = keepHandle
 
   local km = m.keepCta
-  self.nodes.keepIcon = world:CreateUnit("EUIImage", {
-    Parent       = keepBtn,
-    Name         = "img_keepBeanIcon",
-    Image        = STYLE.ASSET_GOLD_BEAN,
-    Position     = UiStyle.ToVector2(api, km.iconX, km.iconY),
-    Size         = UiStyle.ToVector2(api, km.iconSz, km.iconSz),
-    Visible      = false,
-    TouchEnabled = false,
-  })
+  local keepPrice = PriceDisplay.create(world, {
+    parent = keepBtn,
+    namePrefix = "price_keep_respawn",
+    iconName = "img_priceIcon_" .. GOODS_ID.KEEP_RESPAWN,
+    amountLabelName = "label_priceAmount_" .. GOODS_ID.KEEP_RESPAWN,
+    fontSize = km.titleFs,
+    textColor = STYLE.RESPAWN_CTA_GOLD_TXT_COLOR,
+  }, api)
+  self.nodes.keepPrice = keepPrice
+  self.nodes.keepIcon = keepPrice.icon
+  self.nodes.keepPriceLabel = keepPrice.amountLabel
   self.nodes.keepTitleLabel = UiStyle.CreateLabel(world, {
     parent       = keepBtn,
     name         = "label_keepCardTitle",
@@ -1502,35 +1548,27 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     if not ok or type(quote) ~= "table" then
       return nil
     end
-    local amount = to_int(quote.amount)
-    local meta = CURRENCY_META[quote.currency]
-    if amount <= 0 or meta == nil then
-      return nil
-    end
-    return { amount = amount, label = meta.label, icon = meta.icon }
+    return PriceDisplay.normalize_quote(quote)
   end
 
   local layoutCache = self._layoutCache
   local metrics = self._metrics
-  local function update_respawn_cta(prefix, goodsId, baseTitle, handle, iconNode, titleNode, cm)
+  local function update_respawn_cta(prefix, goodsId, baseTitle, handle, priceHandle, titleNode, btnW, cm)
     local item = byId[goodsId]
     local disabled = (item and item.disabled == true) or (not isDead)
     set_dirty_disabled(cache, prefix .. "Disabled", disabled, handle)
     local quote = resolve_quote(goodsId)
-    local hasQuote = (quote ~= nil)
-    local titleText = hasQuote and string.format("%s（%d%s）", baseTitle, quote.amount, quote.label) or baseTitle
-    set_dirty(cache, prefix .. "Title", titleText, titleNode, "Text")
-    if hasQuote then
-      set_dirty(cache, prefix .. "IconImage", quote.icon, iconNode, "Image")
-    end
-    set_dirty(cache, prefix .. "IconVisible", hasQuote, iconNode, "Visible")
-    if cm and layoutCache then
-      apply_cta_title_layout(layoutCache, prefix .. "Cta", titleNode, cm, hasQuote, api)
+    set_dirty(cache, prefix .. "Title", baseTitle, titleNode, "Text")
+    local textColor = (goodsId == GOODS_ID.COIN_RESPAWN) and STYLE.RESPAWN_CTA_BLUE_TXT_COLOR or STYLE.RESPAWN_CTA_GOLD_TXT_COLOR
+    priceHandle:update(quote, textColor)
+    if cm and btnW and layoutCache then
+      local subNode = (goodsId == GOODS_ID.COIN_RESPAWN) and nodes.autoRespawnLabel or nodes.keepDescLabel
+      apply_cta_price_row(layoutCache, prefix .. "Cta", titleNode, priceHandle, btnW, cm, subNode, api)
     end
   end
 
-  update_respawn_cta("keep", GOODS_ID.KEEP_RESPAWN, "保级复活", nodes.keepHandle, nodes.keepIcon, nodes.keepTitleLabel, metrics and metrics.keepCta or nil)
-  update_respawn_cta("coin", GOODS_ID.COIN_RESPAWN, "立即复活", nodes.coinHandle, nodes.coinIcon, nodes.coinTitleLabel, metrics and metrics.coinCta or nil)
+  update_respawn_cta("keep", GOODS_ID.KEEP_RESPAWN, "保级复活", nodes.keepHandle, nodes.keepPrice, nodes.keepTitleLabel, metrics and metrics.rightCtaW or nil, metrics and metrics.keepCta or nil)
+  update_respawn_cta("coin", GOODS_ID.COIN_RESPAWN, "立即复活", nodes.coinHandle, nodes.coinPrice, nodes.coinTitleLabel, metrics and metrics.leftCtaW or nil, metrics and metrics.coinCta or nil)
 
   local effectivePerm = {
     lv   = to_int((byId[GOODS_ID.PERM_LV] and byId[GOODS_ID.PERM_LV].current) or perm.lv),
@@ -1572,15 +1610,18 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
       local capStateKey
       local buyText
       local quote = resolve_quote(goodsId)
+      local visibleQuote = quote
       if isCapped then
         capStateKey = "capped"
         buyText = "已购满"
+        visibleQuote = nil
       elseif isDisabled then
         capStateKey = "disabled"
         buyText = "不可购买"
-      elseif quote then
+        visibleQuote = nil
+      elseif visibleQuote then
         capStateKey = "open"
-        buyText = string.format("%d %s购买", quote.amount, quote.label)
+        buyText = "购买"
       else
         capStateKey = "open"
         buyText = "购买"
@@ -1608,6 +1649,10 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
         btnTxtColor,
         capStateKey, card.buyLabel, "TextColor", api
       )
+      card.priceHandle:update(visibleQuote, btnTxtColor)
+      if metrics and layoutCache then
+        apply_card_price_row(layoutCache, "card_" .. tostring(goodsId), card, metrics, api)
+      end
     end
   end
 end

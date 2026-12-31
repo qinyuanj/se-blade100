@@ -24,6 +24,9 @@ local ATTR_OMEGA = ATTRS.OMEGA
 local ATTR_LEVEL = ATTRS.LEVEL
 local ATTR_BODY_RADIUS = ATTRS.BODY_RADIUS
 local ATTR_DISPLAY_NAME = ATTRS.DISPLAY_NAME
+local ATTR_HEALTH = ATTRS.HEALTH
+local ATTR_MAX_HEALTH = ATTRS.MAX_HEALTH
+local ATTR_LIFE_ID = ATTRS.LIFE_ID
 local STATE_ALIVE = Config.PLAYER_STATE.ALIVE
 local INVULNERABLE_SHIELD_ITEM_ID = Config.HELD_ITEM and Config.HELD_ITEM.INVULNERABLE_SHIELD or nil
 local BODY_RADIUS = Config.BODY_RADIUS
@@ -38,6 +41,11 @@ local ICE_KIND_NORMAL = (Config.ICE_KIND and Config.ICE_KIND.NORMAL) or "normal"
 local ICE_KIND_RARE = (Config.ICE_KIND and Config.ICE_KIND.RARE) or "rare"
 local COMBAT_JUICE = VisualAssets.COMBAT_JUICE or EMPTY_TABLE
 local HIT_FLASH_DURATION = COMBAT_JUICE.HIT_FLASH_DURATION or 0.09
+local DAMAGED_BAR = VisualAssets.DAMAGED_BAR
+local DAMAGED_BAR_NEAR_DIST_SQ = (DAMAGED_BAR.nearDistance or 15.0) * (DAMAGED_BAR.nearDistance or 15.0)
+local DAMAGED_BAR_MAX_COUNT = DAMAGED_BAR.maxCount or 6
+local DAMAGED_BAR_HOLD_SEC = DAMAGED_BAR.holdDuration or 3.0
+local DAMAGED_BAR_FADE_SEC = DAMAGED_BAR.fadeDuration or 0.5
 local HIT_FLASH_COOLDOWN = COMBAT_JUICE.HIT_FLASH_COOLDOWN or 0.18
 local ICE_SQUASH_DURATION = COMBAT_JUICE.ICE_SQUASH_DURATION or 0.18
 local ICE_SQUASH_COMPRESS_END = COMBAT_JUICE.ICE_SQUASH_COMPRESS_END or 0.05
@@ -95,6 +103,33 @@ end
 
 local is_heavy_hit = CombatJuice2D.is_heavy_hit
 
+local function compute_damaged_bar_opacity(lastHitAt, now)
+  local elapsed = now - (lastHitAt or now)
+  if elapsed < 0.0 then
+    elapsed = 0.0
+  end
+  if elapsed <= DAMAGED_BAR_HOLD_SEC then
+    return 1.0
+  end
+  local total = DAMAGED_BAR_HOLD_SEC + DAMAGED_BAR_FADE_SEC
+  if elapsed >= total or DAMAGED_BAR_FADE_SEC <= 0.0 then
+    return 0.0
+  end
+  return 1.0 - (elapsed - DAMAGED_BAR_HOLD_SEC) / DAMAGED_BAR_FADE_SEC
+end
+
+local function compare_damaged_bar_candidates(a, b)
+  local ap = (a.priority == true)
+  local bp = (b.priority == true)
+  if ap ~= bp then
+    return ap
+  end
+  if a.lastHitAt ~= b.lastHitAt then
+    return a.lastHitAt > b.lastHitAt
+  end
+  return tostring(a.userId) < tostring(b.userId)
+end
+
 function BladeRenderer.compute_ice_squash_multipliers(elapsed)
   if type(elapsed) ~= "number" or elapsed ~= elapsed then
     return 1.0, 1.0, true
@@ -145,6 +180,7 @@ function BladeRenderer.new(worldFx, opts)
   self.hitFlashes = {}
   self.iceSquashes = {}
   self.killCallouts = {}
+  self.damagedBars = {}
   self.hitstopEnd = 0.0
   self.hitstopFreezeTime = 0.0
   self.hitstopCooldownEnd = 0.0
@@ -257,6 +293,27 @@ function BladeRenderer:on_combat_fx(ev, now, allowed, sourceSuppressed, frameDt)
         rec.flashEnd = now + HIT_FLASH_DURATION
         rec.cooldownEnd = now + HIT_FLASH_COOLDOWN
       end
+      local localIdForBar = self:_get_local_user_id()
+      local barTargetAttrs = targetAttrs or self:_get_player_attrs(victimId)
+      local attrLife = type(barTargetAttrs) == "table" and tonumber(barTargetAttrs[ATTR_LIFE_ID]) or nil
+      local evLife = tonumber(ev.lifeId)
+      local isLocalVictim = localIdForBar ~= nil and ids_match(victimId, localIdForBar)
+      local isFreshLife = (evLife == nil) or (attrLife == nil) or (evLife >= attrLife)
+      local barAlive = (type(barTargetAttrs) ~= "table") or (barTargetAttrs[ATTR_STATE] == STATE_ALIVE)
+      if not isLocalVictim and not sourceSuppressed and barAlive and isFreshLife then
+        local dRec = self.damagedBars[victimId]
+        if dRec == nil then
+          dRec = { userId = victimId }
+          self.damagedBars[victimId] = dRec
+        end
+        dRec.lastHitAt = now
+        dRec.health = tonumber(ev.health)
+        dRec.maxHealth = tonumber(ev.maxHealth)
+        dRec.lifeId = evLife or attrLife
+        if localIdForBar ~= nil and ids_match(ev.attackerId, localIdForBar) then
+          dRec.priority = true
+        end
+      end
     end
     local localId = self:_get_local_user_id()
     local isLocalVictim = localId ~= nil and ev.victimId == localId
@@ -311,6 +368,11 @@ function BladeRenderer:on_combat_fx(ev, now, allowed, sourceSuppressed, frameDt)
     if ev.victimId ~= nil then
       self.killCallouts[ev.victimId] = nil
       self.hitFlashes[ev.victimId] = nil
+      self.damagedBars[ev.victimId] = nil
+      local removeDamagedBar = self._visuals.remove_damaged_bar
+      if removeDamagedBar then
+        removeDamagedBar(ev.victimId)
+      end
       local dropTrail = self._visuals.drop_speed_boost_trail
       if dropTrail then
         dropTrail(ev.victimId)
@@ -332,6 +394,14 @@ function BladeRenderer:on_combat_fx(ev, now, allowed, sourceSuppressed, frameDt)
     local localId = self:_get_local_user_id()
     if localId ~= nil and (ev.victimId == localId or (ev.killerId == localId and not sourceSuppressed)) then
       self:_trigger_hitstop(now, frameDt)
+    end
+  elseif kind == "player_respawn" then
+    if ev.userId ~= nil then
+      self.damagedBars[ev.userId] = nil
+      local removeDamagedBar = self._visuals.remove_damaged_bar
+      if removeDamagedBar then
+        removeDamagedBar(ev.userId)
+      end
     end
   elseif kind == "blade_break" then
     local localId = self:_get_local_user_id()
@@ -575,6 +645,61 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
   local seenUserFrame = self._seenUserFrame
   local hasLocalPos = (lx ~= nil and lz ~= nil)
   local localId = self:_get_local_user_id()
+  local damagedBars = self.damagedBars
+  local syncDamagedBar = visuals.sync_damaged_bar
+  local removeDamagedBar = visuals.remove_damaged_bar
+  local selectedDamaged = self._selectedDamaged
+  if not selectedDamaged then
+    selectedDamaged = {}
+    self._selectedDamaged = selectedDamaged
+  else
+    for uid in pairs(selectedDamaged) do
+      selectedDamaged[uid] = nil
+    end
+  end
+  local cand = self._damagedCandList
+  if not cand then
+    cand = {}
+    self._damagedCandList = cand
+  end
+
+  -- 先按优先级、15m 距离与六条上限选出本帧可见集合，再随主循环原地同步血条。
+  for i = 1, #snapshots do
+    local snap = snapshots[i]
+    local uid = snap.userId
+    local dRec = damagedBars[uid]
+    if dRec ~= nil then
+      local attrs = snap.attrs
+      local attrLife = attrs and tonumber(attrs[ATTR_LIFE_ID]) or nil
+      local dx, dz = (hasLocalPos and (lx - snap.x) or nil), (hasLocalPos and (lz - snap.z) or nil)
+      local distSq = dx and (dx * dx + dz * dz) or nil
+      local inView = (not hasLocalPos) or (distSq <= VIEW_DIST_SQ)
+      local lifeOk = (dRec.lifeId == nil) or (attrLife == nil) or (dRec.lifeId == attrLife)
+      local alive = (not attrs) or (attrs[ATTR_STATE] ~= Config.PLAYER_STATE.DEAD)
+      local opacity = compute_damaged_bar_opacity(dRec.lastHitAt, now)
+      local notSelf = localId == nil or not ids_match(uid, localId)
+      local nearOk = (dRec.priority == true) or (distSq ~= nil and distSq <= DAMAGED_BAR_NEAR_DIST_SQ)
+      if lifeOk and alive and opacity > 0.0 and notSelf and inView and nearOk then
+        cand[#cand + 1] = dRec
+      elseif not lifeOk or not alive or opacity <= 0.0 then
+        damagedBars[uid] = nil
+        if removeDamagedBar then
+          removeDamagedBar(uid)
+        end
+      end
+    end
+  end
+  if #cand > 1 then
+    table.sort(cand, compare_damaged_bar_candidates)
+  end
+  local selectedCount = math.min(#cand, DAMAGED_BAR_MAX_COUNT)
+  for i = 1, selectedCount do
+    local rec = cand[i]
+    selectedDamaged[rec.userId] = rec
+  end
+  for i = 1, #cand do
+    cand[i] = nil
+  end
 
   local hitFlashes = self.hitFlashes
   local transient = self._transientScratch
@@ -613,6 +738,10 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
       if derived.flags.dead then
         hitFlashes[uid] = nil
         killCallouts[uid] = nil
+        damagedBars[uid] = nil
+        if removeDamagedBar then
+          removeDamagedBar(uid)
+        end
       elseif derived.flags.invulnerable then
         hitFlashes[uid] = nil
       end
@@ -628,6 +757,22 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
         local displayName = attrs and attrs[ATTR_DISPLAY_NAME]
         if displayName and displayName ~= "" then
           syncRedName(uid, displayName, derived.flags.killStreak, derived.isRedName)
+        end
+      end
+      local dRec = selectedDamaged[uid]
+      if syncDamagedBar and dRec ~= nil and derived.flags.alive and not derived.flags.dead then
+        local hp = (attrs and tonumber(attrs[ATTR_HEALTH])) or dRec.health or 0
+        local maxHp = (attrs and tonumber(attrs[ATTR_MAX_HEALTH])) or dRec.maxHealth or 0
+        local ratio = (maxHp > 0) and (hp / maxHp) or 0
+        if ratio < 0 then ratio = 0 elseif ratio > 1 then ratio = 1 end
+        local opacity = compute_damaged_bar_opacity(dRec.lastHitAt, now)
+        if hp <= 0 or opacity <= 0.0 then
+          damagedBars[uid] = nil
+          if removeDamagedBar then
+            removeDamagedBar(uid)
+          end
+        else
+          syncDamagedBar(uid, ratio, opacity)
         end
       end
       local calloutRec = killCallouts[uid]
@@ -677,6 +822,17 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
     for uid, rec in pairs(hitFlashes) do
       if seenUserFrame[uid] ~= fid or now >= rec.cooldownEnd then
         hitFlashes[uid] = nil
+      end
+    end
+  end
+
+  if next(damagedBars) ~= nil then
+    for uid, _ in pairs(damagedBars) do
+      if seenUserFrame[uid] ~= fid then
+        damagedBars[uid] = nil
+        if removeDamagedBar then
+          removeDamagedBar(uid)
+        end
       end
     end
   end
