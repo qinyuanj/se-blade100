@@ -622,13 +622,15 @@ local function on_world_drop_pickup(dropId, drop, pickerSnap, args)
   elseif aliveBladeAfter > aliveBladeBefore then
     bladeChange = "repair"
   end
-  Tutorial.on_drop_pickup(ctx, picker, drop, {
-    bladeCountBefore = bladeCountBefore,
-    bladeCountAfter = bladeCountAfter,
-    aliveBladeBefore = aliveBladeBefore,
-    aliveBladeAfter = aliveBladeAfter,
-    bladeChange = bladeChange,
-  }, now)
+  if Tutorial.needs_drop_pickup(picker, drop) then
+    Tutorial.on_drop_pickup(ctx, picker, drop, {
+      bladeCountBefore = bladeCountBefore,
+      bladeCountAfter = bladeCountAfter,
+      aliveBladeBefore = aliveBladeBefore,
+      aliveBladeAfter = aliveBladeAfter,
+      bladeChange = bladeChange,
+    }, now)
+  end
 
   SyncBroadcast.refresh_snapshot_stats(pickerSnap, now)
   if pickerSnap.rOut > grid.maxROut then

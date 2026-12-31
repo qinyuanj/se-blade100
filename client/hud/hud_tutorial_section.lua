@@ -456,6 +456,10 @@ local function render_protection(self, remain)
   if seconds < 0 then
     seconds = 0
   end
+  if self._lastProtectionSeconds == seconds and self.cache.tutorialProtectionText ~= nil then
+    return
+  end
+  self._lastProtectionSeconds = seconds
   local text = (seconds <= 0) and "新手保护已结束" or ("新手保护 " .. tostring(seconds) .. " 秒")
   set_text(self.cache, "tutorialProtectionText", self.nodes.label_tutorialProtection, text)
 end
@@ -464,6 +468,7 @@ function HudTutorialSection:update(state, now)
   local nodes = self.nodes
   if type(state) ~= "table" then
     self._state = nil
+    self._lastProtectionSeconds = nil
     self._protectionEndAt = nil
     self._feedbackUntil = nil
     self._feedbackRemain = nil

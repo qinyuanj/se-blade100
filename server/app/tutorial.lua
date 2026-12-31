@@ -483,8 +483,24 @@ function Tutorial.on_ice_broken(ctx, ice, hit, drop, now)
   })
 end
 
-function Tutorial.on_drop_pickup(ctx, picker, drop, info, now)
+local function should_handle_drop_pickup(picker, drop)
   if not is_real_player(picker) or not picker.tutorial or not drop then
+    return false
+  end
+  local relearn = picker._tutorialRelearn
+  if relearn and relearn.active then
+    return true
+  end
+  local state = picker.tutorial
+  return TutorialState.is_active(state) and not state.rewardClaimed and not state.guaranteeEnded
+end
+
+function Tutorial.needs_drop_pickup(picker, drop)
+  return should_handle_drop_pickup(picker, drop)
+end
+
+function Tutorial.on_drop_pickup(ctx, picker, drop, info, now)
+  if not should_handle_drop_pickup(picker, drop) then
     return
   end
   local data = type(info) == "table" and info or {}

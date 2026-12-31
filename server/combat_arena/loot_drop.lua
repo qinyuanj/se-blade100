@@ -217,19 +217,21 @@ function LootDrop.is_blinking(drop, now)
   return remain <= (Config.DROP_BLINK_SEC + TIME_EPS)
 end
 
-local function pick_eviction_victim(world)
-  local queues = { world.upgradeEviction, world.heldEviction }
-  for qi = 1, #queues do
-    local id = queues[qi].head
-    while id do
-      local drop = world.drops[id]
-      if drop and drop.tutorialOwnerId == nil then
-        return drop
-      end
-      id = drop and drop.evictNext or nil
+local function find_queue_eviction_victim(world, queue)
+  local id = queue and queue.head or nil
+  while id do
+    local drop = world.drops[id]
+    if drop and drop.tutorialOwnerId == nil then
+      return drop
     end
+    id = drop and drop.evictNext or nil
   end
   return nil
+end
+
+local function pick_eviction_victim(world)
+  return find_queue_eviction_victim(world, world.upgradeEviction)
+    or find_queue_eviction_victim(world, world.heldEviction)
 end
 
 function LootDrop.remove(world, id)

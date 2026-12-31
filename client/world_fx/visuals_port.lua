@@ -898,7 +898,8 @@ function VisualsPort.create(ctx, worldBridge)
   end
 
   function visuals.sync_damaged_bar(userId, ratio, opacity)
-    if ctx.hostDisposed or not SceneGui or not World or not World.CreateUnit or not vec3New or not vec2New then
+    local colorNew = e.Color and e.Color.New
+    if ctx.hostDisposed or not SceneGui or not World or not World.CreateUnit or not vec3New or not vec2New or not colorNew then
       return false
     end
     local char = worldBridge.get_target_unit(userId)
@@ -924,12 +925,6 @@ function VisualsPort.create(ctx, worldBridge)
       rec = nil
     end
 
-    local function make_color(spec)
-      return (e.Color and e.Color.New)
-        and e.Color.New(spec.r, spec.g, spec.b, spec.a or 255)
-        or { r = spec.r, g = spec.g, b = spec.b, a = spec.a or 255 }
-    end
-
     if not rec then
       local okRoot, root = pcall(
         SceneGui.CreateSceneNodeAttachUnit,
@@ -951,7 +946,7 @@ function VisualsPort.create(ctx, worldBridge)
           Parent = root,
           Name = name,
           Image = cfg.image,
-          Color = make_color(color),
+          Color = colorNew(color.r, color.g, color.b, color.a or 255),
           Anchor = vec2New(ax, ay),
           Position = vec2New(px, 0.0),
           Size = vec2New(w, h),
