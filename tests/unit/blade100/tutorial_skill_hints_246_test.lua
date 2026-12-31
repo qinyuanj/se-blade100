@@ -450,8 +450,11 @@ describe("issue-246 招式情境提示：收刀提示、独立标记与写档保
     assert.is_false(t1.hintDefenseShown)
 
     place_at_distance(host, "p2", 120.0, 120.0, 40.0)
-    place_at_distance(host, "p3", 120.0, 120.0, 3.1)
-    host:tick_frames(rt, 1, DT)
+    place_at_distance(host, "p3", 120.0, 120.0, 40.0)
+    host:tick_frames(rt, 2, DT)
+    CombatTestHelpers.gm_upgrade(rt, "p3", "cnt", 2)
+    place_at_distance(host, "p3", 120.0, 120.0, 3.8)
+    host:tick_frames(rt, 2, DT)
     local t2 = rt:get_player_snapshot("p1").tutorial
     assert.is_true(t2.hintExpandShown)
     assert.is_true(t2.hintDefenseShown)

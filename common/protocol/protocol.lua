@@ -441,6 +441,9 @@ function Protocol.build_tutorial_payload(state, now, extra)
   local opts = type(extra) == "table" and extra or {}
   local snapshot = TutorialState.snapshot(state) or TutorialState.snapshot(TutorialState.default_state())
   local active = snapshot.active == true
+  if type(opts.active) == "boolean" then
+    active = opts.active
+  end
   local finished = snapshot.finished == true
   local target = type(opts.target) == "table" and opts.target or nil
   local skillHint = nil
@@ -452,27 +455,41 @@ function Protocol.build_tutorial_payload(state, now, extra)
       text = opts.skillHint.text,
     }
   end
+  local step = (type(opts.step) == "string") and opts.step or snapshot.step
+  local protectionRemain = (type(opts.protectionRemain) == "number") and opts.protectionRemain or snapshot.protectionRemain
+  local hint = opts.hint
+  if type(hint) ~= "string" then
+    if step == TutorialState.STEP.COMBAT and protectionRemain <= 0.0 then
+      hint = TutorialState.COMBAT_ENGAGE_HINT
+    else
+      hint = TutorialState.hint_for(step)
+    end
+  end
+  local canSkip = active
+  if type(opts.canSkip) == "boolean" then
+    canSkip = opts.canSkip
+  end
   return {
     kind = "tutorial_progress",
     serverTime = now or 0.0,
     status = snapshot.status,
-    step = snapshot.step,
+    step = step,
     active = active,
     finished = finished,
     completed = snapshot.completed == true,
     skipped = snapshot.skipped == true,
-    stepIndex = snapshot.stepIndex,
+    stepIndex = TutorialState.step_index(step),
     stepCount = snapshot.stepCount,
-    protectionRemain = snapshot.protectionRemain,
+    protectionRemain = protectionRemain,
     rewardClaimed = snapshot.rewardClaimed == true,
     guaranteeEnded = snapshot.guaranteeEnded == true,
     guaranteeActive = snapshot.guaranteeActive == true,
     target = target,
     targetKind = target and target.kind or nil,
     targetId = target and target.id or nil,
-    hint = TutorialState.hint_for(snapshot.step),
+    hint = hint,
     skillHint = skillHint,
-    canSkip = active,
+    canSkip = canSkip,
     relearnAvailable = finished or snapshot.status == TutorialState.STATUS.SKIPPED,
     hintOnly = opts.hintOnly == true,
     event = opts.event,
@@ -593,6 +610,9 @@ function Protocol.build_respawn_payload(playerState, now, extra)
   local remain = isDead and math.max(0.0, playerState.respawnRemain or 0.0) or 0.0
   local isPaused = isDead and playerState.respawnPaused == true
   local pauseRemain = isPaused and math.max(0.0, (playerState.respawnPauseEnd or 0.0) - tNow) or 0.0
+  local pauseBudget = isDead
+      and math.max(0.0, playerState.respawnPauseBudget or Config.RESPAWN_PAUSE_MAX_SECONDS)
+    or 0.0
   local displaySeconds = (remain > 1e-9) and math.ceil(remain - 1e-9) or 0
   local perm = Stats.copy_stats(playerState.permStats, Config.MAX_PERM_STEPS)
   local charms = Stats.clamp(playerState.permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
@@ -618,6 +638,8 @@ function Protocol.build_respawn_payload(playerState, now, extra)
     shopItems = Protocol.build_shop_items(perm, charms, isDead),
     isPaused = isPaused,
     pauseRemain = pauseRemain,
+    respawnPauseBudget = pauseBudget,
+    respawnPauseExhausted = isDead and playerState.respawnPauseExhausted == true or false,
     canAutoRespawn = isDead,
     lastMode = opts.lastMode,
   }

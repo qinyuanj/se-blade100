@@ -703,6 +703,12 @@ function Economy:process_purchase(player, userId, goodsId, count, txId, now)
   if res.ok and not (effects and (effects.respawn or effects.keepRecovery)) then
     mark_tx_processed(self, txId)
   end
+  if res.ok and effects and effects.sendRespawnState
+    and player.state == Config.PLAYER_STATE.DEAD
+    and player.respawnPaused then
+    self:cancel_respawn_pause(player, tNow)
+    effects.sendRespawnState = true
+  end
   return res, effects
 end
 

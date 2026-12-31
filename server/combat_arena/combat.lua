@@ -125,8 +125,8 @@ function Combat.step_pvp(combatState, snapshots, playerGrid, tick, now, fxEvents
     return nil, nil, nil
   end
   local clashChanged = BladeClash.step(combatState.clash, neighborPairs, tick, now, fxEvents)
-  local damaged, deaths = BodyCombat.step(combatState.body, neighborPairs, now, fxEvents)
-  return clashChanged, damaged, deaths
+  local damaged, deaths, damageHits = BodyCombat.step(combatState.body, neighborPairs, now, fxEvents)
+  return clashChanged, damaged, deaths, damageHits
 end
 
 return Combat

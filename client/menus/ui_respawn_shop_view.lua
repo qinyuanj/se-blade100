@@ -988,11 +988,17 @@ local function try_cancel_pause(self, isExplicit)
     return
   end
   if not isExplicit then
+    if self:IsDetailOpen() and not self._paymentPromptActive then
+      return
+    end
     if self._autoCancelSent then
       return
     end
     self._autoCancelSent = true
+  else
+    self:CloseDetail()
   end
+  self._paymentPromptActive = false
   if self.ctx and self.ctx.onCancelPause then
     self.ctx.onCancelPause()
   end
@@ -1066,12 +1072,17 @@ local function set_detail_goods(self, goodsId)
   self.detailGoodsId = goodsId
   if self.nodes and self.nodes.detailPanel then
     set_dirty(self.cache, "detailVisible", goodsId ~= nil, self.nodes.detailPanel, "Visible")
+    set_dirty(self.cache, "detailTouch", goodsId ~= nil, self.nodes.detailPanel, "TouchEnabled")
+    set_dirty(self.cache, "detailSwallow", goodsId ~= nil, self.nodes.detailPanel, "SwallowTouchEnabled")
   end
   if prev ~= goodsId then
     local cb = self.ctx and self.ctx.onDetailGoodsChanged
     if type(cb) == "function" then
       pcall(cb, goodsId)
     end
+  end
+  if goodsId == nil then
+    self._paymentPromptActive = false
   end
   if goodsId ~= nil then
     refresh_detail(self)
@@ -1362,6 +1373,8 @@ local function build_view(self, ctx)
     textColor     = STYLE.RESPAWN_CTA_BLUE_TXT_COLOR,
     fontSize      = m.fsPause,
     onClick       = function()
+      self._paymentPromptActive = false
+      self:CloseDetail()
       if self.ctx and self.ctx.onCancelPause then
         self.ctx.onCancelPause()
       end
@@ -1639,7 +1652,10 @@ local function build_view(self, ctx)
     stretchArea   = STYLE.SA_BTN,
     onClick       = function()
       if self.ctx and self.ctx.onBuyShopItem then
-        self.ctx.onBuyShopItem(GOODS_ID.COIN_RESPAWN)
+        local ok = self.ctx.onBuyShopItem(GOODS_ID.COIN_RESPAWN)
+        if ok ~= false then
+          self._paymentPromptActive = true
+        end
       end
     end,
   }, api)
@@ -1700,7 +1716,10 @@ local function build_view(self, ctx)
     stretchArea   = STYLE.SA_BTN,
     onClick       = function()
       if self.ctx and self.ctx.onBuyShopItem then
-        self.ctx.onBuyShopItem(GOODS_ID.KEEP_RESPAWN)
+        local ok = self.ctx.onBuyShopItem(GOODS_ID.KEEP_RESPAWN)
+        if ok ~= false then
+          self._paymentPromptActive = true
+        end
       end
     end,
   }, api)
@@ -1757,8 +1776,8 @@ local function build_view(self, ctx)
     Position            = UiStyle.ToVector2(api, m.rightPanel.x, m.rightPanel.y),
     Size                = UiStyle.ToVector2(api, dm.w, dm.h),
     Visible             = false,
-    TouchEnabled        = true,
-    SwallowTouchEnabled = true,
+    TouchEnabled        = false,
+    SwallowTouchEnabled = false,
     LocalZOrder         = 30,
   })
   local detailBg = UiStyle.CreateImage(world, {
@@ -2038,6 +2057,9 @@ function UiRespawnShopView:ConfirmDetailPurchase()
   if not ok then
     return false
   end
+  if accepted ~= false then
+    self._paymentPromptActive = true
+  end
   return accepted ~= false
 end
 
@@ -2074,6 +2096,7 @@ function UiRespawnShopView:Destroy()
   self._frozenPreDeathKillStreak = nil
   self._frozenPreDeathKillStreakKey = nil
   self._autoCancelSent = nil
+  self._paymentPromptActive = nil
   self._lastIsPaused = nil
   self._lastPauseRemain = nil
   self._detailGoodsId = nil
@@ -2101,6 +2124,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   local api = self._api
 
   if not rs then
+    self._paymentPromptActive = false
     set_detail_goods(self, nil)
     self._frozenPreDeathKillStreak = nil
     self._frozenPreDeathKillStreakKey = nil
@@ -2108,18 +2132,23 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     self._lastIsPaused = false
     self._lastPauseRemain = 0.0
     set_dirty(cache, "visible", false, nodes.mask, "Visible")
+    set_dirty(cache, "isPaused", false, nodes.pauseBanner, "Visible")
+    set_dirty(cache, "pauseBannerTouch", false, nodes.pauseBanner, "TouchEnabled")
     return
   end
 
   local isVisible = (rs.visible == true)
   set_dirty(cache, "visible", isVisible, nodes.mask, "Visible")
   if not isVisible then
+    self._paymentPromptActive = false
     set_detail_goods(self, nil)
     self._frozenPreDeathKillStreak = nil
     self._frozenPreDeathKillStreakKey = nil
     self._autoCancelSent = false
     self._lastIsPaused = false
     self._lastPauseRemain = 0.0
+    set_dirty(cache, "isPaused", false, nodes.pauseBanner, "Visible")
+    set_dirty(cache, "pauseBannerTouch", false, nodes.pauseBanner, "TouchEnabled")
     return
   end
 
@@ -2131,6 +2160,9 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   local charms = to_int(clamp(tonumber(rs.permRespawnCharmCount) or 0, 0, Config.MAX_RESPAWN_CHARMS))
   local isPaused = (rs.isPaused == true)
   local pauseRemain = math.max(0.0, tonumber(rs.pauseRemain) or 0.0)
+  if not isPaused then
+    self._paymentPromptActive = false
+  end
   if (not isPaused)
     or (not self._lastIsPaused)
     or (pauseRemain > (self._lastPauseRemain or 0.0) + 0.05) then
@@ -2140,6 +2172,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   self._lastPauseRemain = pauseRemain
   local isDead = (rs.state == nil) or (rs.state == Config.PLAYER_STATE.DEAD)
   if not isDead then
+    self._paymentPromptActive = false
     set_detail_goods(self, nil)
   end
   local perm = rs.permStats or hud.permStats or {}
@@ -2221,6 +2254,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   set_dirty(cache, "timesText", timesText, nodes.respawnTimesLabel, "Text")
 
   set_dirty(cache, "isPaused", isPaused, nodes.pauseBanner, "Visible")
+  set_dirty(cache, "pauseBannerTouch", isPaused, nodes.pauseBanner, "TouchEnabled")
   if isPaused then
     local pauseText = string.format("支付中已暂停（%.1fs）· 已取消请点任意处恢复", pauseRemain)
     set_dirty(cache, "pauseText", pauseText, nodes.pauseLockLabel, "Text")
