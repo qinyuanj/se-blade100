@@ -696,6 +696,56 @@ describe("issue-243 刀阵扩张：右下圆钮、触屏、Q、E 与权威状态
     assert.is_nil(p.skillActive[EXPAND_ID], "processed=true 的按键输入不应触发发动")
   end)
 
+  it("EUIButton 构造表 TouchEnabled 未生效时双招、道具与弹窗关闭钮仍显式可触", function()
+    local UiStyle = require("client.ui_kit.api").UiStyle
+    local origMake = RelayoutEnv.make_relayout_env
+    local origCreate = nil
+    local capturedWorld = nil
+    RelayoutEnv.make_relayout_env = function(opts)
+      local fx = origMake(opts)
+      local w = fx.env.game:GetService("World")
+      capturedWorld = w
+      origCreate = w.CreateUnit
+      w.CreateUnit = function(self, className, desc)
+        if className == "EUIButton" and type(desc) == "table" then
+          local copy = {}
+          for k, v in pairs(desc) do copy[k] = v end
+          copy.TouchEnabled = false
+          return origCreate(self, className, copy)
+        end
+        return origCreate(self, className, desc)
+      end
+      return fx
+    end
+    local shell = nil
+    local ok, s = pcall(function()
+      local sess = make_client_session(1920, 1080)
+      shell = UiStyle.CreateModalShell(capturedWorld, {
+        parent = sess.fx.rootNode, sw = 1920, sh = 1080, title = "触摸测试",
+      })
+      return sess
+    end)
+    RelayoutEnv.make_relayout_env = origMake
+    if capturedWorld and origCreate then
+      capturedWorld.CreateUnit = origCreate
+    end
+    assert.is_true(ok, tostring(s))
+    session = s
+
+    assert.is_true(s.fx.byName.btn_skillExpand.TouchEnabled == true, "btn_skillExpand 显式 TouchEnabled")
+    assert.is_true(s.fx.byName.btn_skillDefense.TouchEnabled == true, "btn_skillDefense 显式 TouchEnabled")
+    assert.is_true(s.fx.byName.btn_useHeldItem.TouchEnabled == true, "btn_useHeldItem 显式 TouchEnabled")
+    assert.is_true(shell ~= nil and shell.btnClose.TouchEnabled == true, "弹窗 btnClose 显式 TouchEnabled")
+
+    s.fx.byName.btn_skillExpand.OnClicked:Fire("p1")
+    s.stepAndPump(6)
+    assert.is_near(5.0, s.serverRt.players.p1.stats.bladeLength, 1e-5, "修复后触屏仍可发动扩张")
+
+    for _, c in ipairs((shell and shell.conns) or {}) do
+      pcall(function() c:Disconnect() end)
+    end
+  end)
+
   it("保护、眩晕、全碎时按钮禁用并展示对应原因；服务端拒绝时不产生假冷却", function()
     session = make_client_session(1920, 1080)
     local byName = session.fx.byName

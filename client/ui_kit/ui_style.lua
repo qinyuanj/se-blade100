@@ -753,6 +753,8 @@ function UiStyle.CreateModalShell(world, opts, api)
     TouchEnabled = true,
     LocalZOrder  = 5,
   })
+  -- SE EUIButton 构造表 TouchEnabled 不生效，需在创建后显式赋值确保触屏可点
+  btnClose.TouchEnabled = true
 
   local conns = {}
   if opts.onClose then
