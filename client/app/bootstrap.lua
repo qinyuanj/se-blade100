@@ -229,6 +229,7 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
         end,
         showTipsFn = injectedShowTips,
         projectWorldToUi = actions.projectWorldToUi,
+        getLocalPosition = actions.getLocalPosition,
       })
       if localUserId ~= nil then
         hudView:SetLocalUserId(localUserId)
@@ -751,6 +752,8 @@ local function mount_session(opts)
       eventGate = fxEventGate,
       projectWorldToUi = (worldPort and type(worldPort.project_world_to_ui) == "function")
         and worldPort.project_world_to_ui or nil,
+      getLocalPosition = (worldPort and type(worldPort.get_local_position) == "function")
+        and worldPort.get_local_position or nil,
     })
   end
 

@@ -449,6 +449,9 @@ function UiLayout.Compute(sw, sh)
       skipSize         = { w = tutorialSkipW, h = tutorialSkipH },
       relearnCenter    = { x = tutorialRelearnCenterX, y = tutorialRelearnCenterY },
       relearnSize      = { w = tutorialRelearnW, h = tutorialRelearnH },
+      targetHighlightSize = math.max(1, 78 * scale),
+      targetIconSize      = math.max(1, 44 * scale),
+      targetArrowSize     = math.max(1, 38 * scale),
     },
   }
 

@@ -542,11 +542,18 @@ function HudSurvivalSection:push_fx_event(ev, localUserId, now)
   end
   local nowNum = to_finite(now, 0)
   if ev.type == "loot_drop_pickup" and ids_match(ev.userId, localUserId) then
-    local isCount = ev.rewardKind == "upgrade" and (
-      ev.rewardId == "blade_count"
-      or (Config.UPGRADE_TYPE and ev.dropType == Config.UPGRADE_TYPE.BLADE_COUNT)
-    )
-    local kind = isCount and "new_blade" or "repair"
+    local kind = ev.bladeChange
+    if kind ~= "new_blade" and kind ~= "repair" and kind ~= "none" then
+      local isCount = ev.rewardKind == "upgrade" and (
+        ev.rewardId == "blade_count"
+        or (Config.UPGRADE_TYPE and ev.dropType == Config.UPGRADE_TYPE.BLADE_COUNT)
+      )
+      kind = isCount and "new_blade" or "repair"
+    end
+    if kind == "none" then
+      self._pendingPickupKind = nil
+      return
+    end
     local last = self._lastBladeTransition
     if last and last.kind == kind and abs(nowNum - last.now) <= 0.6 then
       if not last.triggered then

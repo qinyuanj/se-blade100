@@ -78,6 +78,7 @@ local function copy_ice_block(block)
     spawnTime = block.spawnTime or 0.0,
     poiAnchorIdx = block.poiAnchorIdx,
     poiZone = block.poiZone,
+    tutorialOwnerId = block.tutorialOwnerId,
   }
 end
 
@@ -102,6 +103,24 @@ local function copy_world_drop(drop)
     fromDummy = drop.fromDummy == true,
     victimId = drop.victimId,
     iceId = drop.iceId,
+    tutorialOwnerId = drop.tutorialOwnerId,
+  }
+end
+
+local function copy_tutorial_target(target)
+  if type(target) ~= "table" then
+    return nil
+  end
+  return {
+    kind = target.kind,
+    id = target.id,
+    ownerUserId = target.ownerUserId,
+    x = target.x,
+    y = target.y,
+    z = target.z,
+    rewardKind = target.rewardKind,
+    rewardId = target.rewardId,
+    rewardType = target.rewardType,
   }
 end
 
@@ -141,6 +160,11 @@ function RoomSnapshot.build_player(player, now)
   local patrolEnabled = nil
   if isDummy then
     patrolEnabled = player.patrolEnabled == true
+  end
+  local tutorialSnap = TutorialState.snapshot(player.tutorial)
+  local tutorialTarget = copy_tutorial_target(player._tutorialTarget)
+  if tutorialSnap then
+    tutorialSnap.target = tutorialTarget
   end
   return {
     userId = player.userId,
@@ -196,7 +220,8 @@ function RoomSnapshot.build_player(player, now)
     dirtyKillDelta = player.dirtyKillDelta or 0,
     dirtyRespawnDelta = player.dirtyRespawnDelta or 0,
     deathSnapshot = copy_death_snapshot(player.deathSnapshot),
-    tutorial = TutorialState.snapshot(player.tutorial),
+    tutorial = tutorialSnap,
+    tutorialTarget = tutorialTarget,
   }
 end
 

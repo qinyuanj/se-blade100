@@ -448,7 +448,7 @@ function CombatTestHelpers.find_or_spawn_ice(host, rt, opts)
     end
     table.sort(ids)
     for _, id in ipairs(ids) do
-      if not excludeIds[id] then
+      if not excludeIds[id] and not tostring(id):match("^tutorial_ice_") then
         local b = blocks[id]
         local kindOk = (not wantKind) or (b.kind == wantKind)
         local rKindOk = (not wantRewardKind) or (b.rewardKind == wantRewardKind)

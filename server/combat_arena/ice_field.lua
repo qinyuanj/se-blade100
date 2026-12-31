@@ -63,6 +63,9 @@ local function record_ice_break(field, ice, now)
   if not field or not ice then
     return
   end
+  if ice.tutorialOwnerId ~= nil then
+    return
+  end
   local tNow = now or 0.0
   local anchorIdx = ice.poiAnchorIdx
   local zone = ice.poiZone
@@ -129,6 +132,54 @@ function IceField.spawn_gm_ice(field, kind, sx, sy, sz, rand, now)
   return block
 end
 
+function IceField.spawn_tutorial_ice(field, ownerUserId, sx, sy, sz, now)
+  local kind = Config.ICE_KIND.NORMAL
+  local maxHp = Config.ICE_NORMAL_HP
+  field.nextId = field.nextId + 1
+  local id = "tutorial_ice_" .. tostring(field.nextId)
+  local block = {
+    id = id,
+    kind = kind,
+    radius = ice_block_radius(kind),
+    x = sx,
+    y = sy,
+    z = sz,
+    hp = maxHp,
+    maxHp = maxHp,
+    rewardKind = "upgrade",
+    rewardId = "blade_count",
+    rewardType = Config.UPGRADE_TYPE.BLADE_COUNT,
+    spawnTime = now or 0.0,
+    tutorialOwnerId = ownerUserId,
+  }
+  field.blocks[id] = block
+  field.count = field.count + 1
+  SpatialGrid.add(field.grid, block)
+  return block
+end
+
+function IceField.remove_tutorial_ice(field, ownerUserId, onRemoved)
+  local ids = {}
+  for id, ice in pairs(field.blocks) do
+    if ice.tutorialOwnerId ~= nil and tostring(ice.tutorialOwnerId) == tostring(ownerUserId) then
+      ids[#ids + 1] = id
+    end
+  end
+  table.sort(ids)
+  for i = 1, #ids do
+    local id = ids[i]
+    local ice = field.blocks[id]
+    field.blocks[id] = nil
+    field.count = math.max(0, field.count - 1)
+    SpatialGrid.remove(field.grid, ice)
+    field.hitCooldowns[id] = nil
+    if onRemoved then
+      onRemoved(id, ice)
+    end
+  end
+  return #ids
+end
+
 function IceField.clear_gm_ice(field, onRemoved)
   local iceIds = {}
   for id, ice in pairs(field.blocks) do
@@ -170,7 +221,9 @@ function IceField.recycle_idle(field, now, alivePositions, onRemoved, opts, user
   local nAlive = alivePositions and #alivePositions or 0
   local candidates = nil
   for _, block in pairs(field.blocks) do
-    if block and not block.gmSpawned and block.hp == block.maxHp and block.spawnTime ~= nil then
+    if block and not block.gmSpawned and block.tutorialOwnerId == nil
+      and block.hp == block.maxHp and block.spawnTime ~= nil
+    then
       local ttl = (SpatialTopology.get_layer_index(block.y) >= 1) and poiTtl or l0Ttl
       if (tNow + TIME_EPS - block.spawnTime) >= ttl then
         local safe = true
@@ -252,7 +305,13 @@ local function resolve_refill_opts(opts)
 end
 
 function IceField.refill(field, target, alivePositions, rand, onSpawn, opts, userCtx)
-  local quota = Spawner.refill_quota(field.count, target)
+  local normalCount = 0
+  for _, block in pairs(field.blocks) do
+    if block and block.tutorialOwnerId == nil then
+      normalCount = normalCount + 1
+    end
+  end
+  local quota = Spawner.refill_quota(normalCount, target)
   if quota <= 0 then
     return 0
   end
@@ -393,8 +452,10 @@ function IceField.step_combat(field, snapshots, playerGrid, now, onHit, userCtx)
       local hits = nil
       for bi = 1, candCount do
         local snap = iceCombatCandBuf[bi]
+        local ownerAllowed = ice.tutorialOwnerId == nil
+          or tostring(snap.userId) == tostring(ice.tutorialOwnerId)
         local lastHit = cdMap and cdMap[snap.userId]
-        if not lastHit or (now + TIME_EPS) >= (lastHit + iceCd) then
+        if ownerAllowed and (not lastHit or (now + TIME_EPS) >= (lastHit + iceCd)) then
           local uHit = find_earliest_ice_hit(snap, ice, iceRadius)
           if uHit ~= nil then
             if not hits then

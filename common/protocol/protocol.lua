@@ -442,6 +442,7 @@ function Protocol.build_tutorial_payload(state, now, extra)
   local snapshot = TutorialState.snapshot(state) or TutorialState.snapshot(TutorialState.default_state())
   local active = snapshot.active == true
   local finished = snapshot.finished == true
+  local target = type(opts.target) == "table" and opts.target or nil
   return {
     kind = "tutorial_progress",
     serverTime = now or 0.0,
@@ -455,6 +456,11 @@ function Protocol.build_tutorial_payload(state, now, extra)
     stepCount = snapshot.stepCount,
     protectionRemain = snapshot.protectionRemain,
     rewardClaimed = snapshot.rewardClaimed == true,
+    guaranteeEnded = snapshot.guaranteeEnded == true,
+    guaranteeActive = snapshot.guaranteeActive == true,
+    target = target,
+    targetKind = target and target.kind or nil,
+    targetId = target and target.id or nil,
     hint = TutorialState.hint_for(snapshot.step),
     canSkip = active,
     relearnAvailable = finished or snapshot.status == TutorialState.STATUS.SKIPPED,
@@ -462,6 +468,8 @@ function Protocol.build_tutorial_payload(state, now, extra)
     event = opts.event,
     completedStep = opts.completedStep,
     nextStep = opts.nextStep,
+    completedSteps = opts.completedSteps,
+    bladeChange = opts.bladeChange,
     feedback = opts.feedback,
     feedbackUntil = opts.feedbackUntil,
   }

@@ -163,7 +163,10 @@ local function tutorials_equal(a, b)
   if ta == nil or tb == nil then
     return ta == nil and tb == nil
   end
-  if ta.status ~= tb.status or ta.step ~= tb.step or ta.rewardClaimed ~= tb.rewardClaimed then
+  if ta.status ~= tb.status or ta.step ~= tb.step
+    or ta.rewardClaimed ~= tb.rewardClaimed
+    or ta.guaranteeEnded ~= tb.guaranteeEnded
+  then
     return false
   end
   return math.abs(ta.protectionRemain - tb.protectionRemain) <= 1e-9
