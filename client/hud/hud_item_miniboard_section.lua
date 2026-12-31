@@ -76,7 +76,7 @@ function HudItemMiniboardSection:init(opts)
     SwallowTouchEnabled = true,
     LocalZOrder         = 15,
   })
-  -- SE EUIButton 构造表 TouchEnabled 不生效，需在创建后显式赋值确保触屏可点
+  -- SE EUIButton 切 Disabled 会清空 TouchEnabled 且不自动还原，显式开启并配合 set_disabled 保持
   btnUseHeldItem.TouchEnabled = true
   btnUseHeldItem.SwallowTouchEnabled = true
   local rimW = max(2, 3 * scale)

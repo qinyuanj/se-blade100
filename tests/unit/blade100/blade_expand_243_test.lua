@@ -696,7 +696,7 @@ describe("issue-243 刀阵扩张：右下圆钮、触屏、Q、E 与权威状态
     assert.is_nil(p.skillActive[EXPAND_ID], "processed=true 的按键输入不应触发发动")
   end)
 
-  it("EUIButton 构造表 TouchEnabled 未生效时双招、道具与弹窗关闭钮仍显式可触", function()
+  it("双招、道具与弹窗关闭钮创建后 TouchEnabled 保持为 true 且可点击", function()
     local UiStyle = require("client.ui_kit.api").UiStyle
     local origMake = RelayoutEnv.make_relayout_env
     local origCreate = nil
@@ -744,6 +744,37 @@ describe("issue-243 刀阵扩张：右下圆钮、触屏、Q、E 与权威状态
     for _, c in ipairs((shell and shell.conns) or {}) do
       pcall(function() c:Disconnect() end)
     end
+  end)
+
+  it("set_disabled 在 SE Disabled 清空 TouchEnabled 行为下保持原触摸开关且不强行开启原关闭项", function()
+    local EuiPrimitives = require("client.ui_kit.eui_primitives")
+    local function make_se_node(touchEnabled)
+      local backing = { TouchEnabled = touchEnabled, Disabled = false }
+      return setmetatable({}, {
+        __index = function(_, k) return backing[k] end,
+        __newindex = function(_, k, v)
+          backing[k] = v
+          if k == "Disabled" then
+            backing.TouchEnabled = false
+          end
+        end,
+      })
+    end
+
+    local node = make_se_node(true)
+    local cache = {}
+    EuiPrimitives.set_disabled(cache, "dis", node, true)
+    assert.is_true(node.Disabled == true)
+    assert.is_true(node.TouchEnabled == true, "Disabled=true 后 TouchEnabled 应恢复为 true")
+    EuiPrimitives.set_disabled(cache, "dis", node, false)
+    assert.is_true(node.Disabled == false)
+    assert.is_true(node.TouchEnabled == true, "Disabled 恢复 false 后 TouchEnabled 应仍为 true")
+
+    local offNode = make_se_node(false)
+    local offCache = {}
+    EuiPrimitives.set_disabled(offCache, "dis", offNode, true)
+    EuiPrimitives.set_disabled(offCache, "dis", offNode, false)
+    assert.is_true(offNode.TouchEnabled == false, "原本关闭触摸的节点不应被强行开启")
   end)
 
   it("保护、眩晕、全碎时按钮禁用并展示对应原因；服务端拒绝时不产生假冷却", function()

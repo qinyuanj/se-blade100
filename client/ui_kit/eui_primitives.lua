@@ -373,7 +373,12 @@ function EuiPrimitives.set_disabled(cache, key, node, disabled)
   local v = (disabled == true)
   if node and cache[key] ~= v then
     cache[key] = v
+    -- SE EUIButton 在 Disabled=true 时会清空 TouchEnabled，需重新赋值保持原触摸开关
+    local okTouch, prevTouch = pcall(function() return node.TouchEnabled end)
     node.Disabled = v
+    if okTouch and prevTouch == true and node.TouchEnabled ~= true then
+      node.TouchEnabled = true
+    end
   end
 end
 
