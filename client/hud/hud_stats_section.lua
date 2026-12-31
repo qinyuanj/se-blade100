@@ -83,10 +83,14 @@ function HudStatsSection:init(opts)
     y            = hud.statsToggleCenter.y,
     w            = toggleW,
     h            = toggleH,
-    color        = STYLE.WOOD_MID_COLOR,
-    pressColor   = STYLE.PARCHMENT_INSET_COLOR,
+    color        = STYLE.ICE_DEEP_BG_COLOR,
+    pressColor   = STYLE.ICE_DEEP_MID_COLOR,
     text         = "属性面板 ▼",
-    textColor    = STYLE.TXT_INK_COLOR,
+    textColor    = STYLE.ICE_SNOW_TEXT_COLOR,
+    outlineEnabled = true,
+    outlineColor   = STYLE.ICE_OUTLINE_COLOR,
+    outlineWidth   = 2,
+    pressScale     = 0.94,
     fontSize     = scale_font(STYLE.FONT_MICRO, scale),
     stretchArea  = STYLE.SA_PANEL,
     touchEnabled = true,
@@ -117,7 +121,7 @@ function HudStatsSection:init(opts)
     parent       = parent,
     name         = "panel_statsGrid",
     image        = STYLE.ASSET_SOLID,
-    color        = STYLE.WOOD_OUTER_COLOR,
+    color        = STYLE.ICE_DEEP_BG_COLOR,
     stretchArea  = STYLE.SA_PANEL,
     x            = hud.statsPanelCenter.x,
     y            = hud.statsPanelCenter.y,
@@ -149,7 +153,7 @@ function HudStatsSection:init(opts)
       parent       = panelStatsGrid,
       name         = pName,
       image        = STYLE.ASSET_SOLID,
-      color        = STYLE.WOOD_OUTER_COLOR,
+      color        = STYLE.ICE_CYAN_BORDER_COLOR,
       stretchArea  = STYLE.SA_PANEL,
       x            = sx,
       y            = sy,
@@ -250,7 +254,7 @@ function HudStatsSection:init(opts)
     self.nodes.statCapLabels[meta.key] = statCapLabel
     self.cache[STAT_TEXT_KEYS[meta.key]] = meta.shortLabel
     self.cache[STAT_CAP_KEYS[meta.key]] = false
-    self.cache[STAT_OUTER_KEYS[meta.key]] = color_key(STYLE.WOOD_OUTER_COLOR)
+    self.cache[STAT_OUTER_KEYS[meta.key]] = color_key(STYLE.ICE_CYAN_BORDER_COLOR)
 
     local normalInnerColor = UiStyle.ToColor(api, STYLE.PARCHMENT_BG_COLOR)
     local pressInnerColor = UiStyle.ToColor(api, STYLE.PARCHMENT_INSET_COLOR)
@@ -373,7 +377,7 @@ function HudStatsSection:update(hudStats, bladeLevel, bladeCount, hpMaxInt, api)
       cache,
       STAT_OUTER_KEYS[k],
       statPanels[k],
-      isCapped and STYLE.CAP_BADGE_COLOR or STYLE.WOOD_OUTER_COLOR,
+      isCapped and STYLE.ICE_GOLD_COLOR or STYLE.ICE_CYAN_BORDER_COLOR,
       api
     )
   end

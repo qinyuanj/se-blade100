@@ -22,14 +22,69 @@ local function is_valid_dim(v)
   return type(v) == "number" and v > 0 and v == v and v < math.huge
 end
 
-local function compute_side_panel_w(clearW, scale, railInnerW)
-  local w
-  if clearW >= 120 * scale then
-    w = math.min(340 * scale, clearW)
-  else
-    w = math.min(math.max(1, clearW), railInnerW)
+local function compute_self_health_bar(sw, sh, scale, safeBottom, safeInnerW, zones, ringLeftLimit, ringRightLimit, ringSideMargin, ringBottomMargin)
+  local barBottomMargin = safeBottom + clamp(10 * scale, 6, 16)
+  local barHeight = clamp(48 * scale, 26, 58)
+  local countsHeight = clamp(28 * scale, 16, 34)
+  local countsBarGap = clamp(4 * scale, 2, 6)
+  local ringBarGap = clamp(8 * scale, 4, 12)
+  local barBorder = clamp(4 * scale, 2, 5)
+  local baseExtraH = barBottomMargin + countsHeight + countsBarGap + barHeight + ringBarGap - ringBottomMargin
+  local maxExtraH = math.max(0, zones.centerClear.y2 - math.max(1, sh * 0.01) - zones.centerClear.y1)
+  local extraH = baseExtraH
+  if extraH > maxExtraH and baseExtraH > 0 then
+    local fit = maxExtraH / baseExtraH
+    barBottomMargin = barBottomMargin * fit
+    countsHeight = countsHeight * fit
+    countsBarGap = countsBarGap * fit
+    barHeight = barHeight * fit
+    ringBarGap = ringBarGap * fit
+    barBorder = math.max(1, barBorder * fit)
+    extraH = barBottomMargin + countsHeight + countsBarGap + barHeight + ringBarGap - ringBottomMargin
   end
-  return math.max(1, math.min(w, railInnerW))
+  if extraH < 0 then
+    extraH = 0
+  end
+  local barCorridorLeft = ringLeftLimit + ringSideMargin
+  local barCorridorRight = ringRightLimit - ringSideMargin
+  local barCorridorW = barCorridorRight - barCorridorLeft
+  local ratioW = safeInnerW * 0.31
+  local minBarW = math.min(280 * scale, safeInnerW * 0.28)
+  local maxBarW = math.max(minBarW, math.min(720 * scale, safeInnerW * 0.35))
+  local barW = clamp(ratioW, minBarW, maxBarW)
+  local barCx = sw * 0.5
+  if barCorridorW >= 8 then
+    barW = math.max(1, math.min(barW, barCorridorW))
+    local minCx = barCorridorLeft + barW * 0.5
+    local maxCx = barCorridorRight - barW * 0.5
+    if minCx <= maxCx then
+      barCx = clamp(sw * 0.5, minCx, maxCx)
+    else
+      barCx = (barCorridorLeft + barCorridorRight) * 0.5
+    end
+  else
+    barW = math.max(1, math.min(barW, safeInnerW))
+  end
+  local countsW = math.max(1, math.min(barW, math.max(160 * scale, barW * 0.62)))
+  local countsCy = barBottomMargin + countsHeight * 0.5
+  local barCy = barBottomMargin + countsHeight + countsBarGap + barHeight * 0.5
+  local feedbackW = math.max(1, math.min(barW * 0.92, safeInnerW))
+  local feedbackH = math.max(16, math.min(40 * scale, barHeight * 0.9))
+  local barInnerW = math.max(1, barW - 2 * barBorder)
+  local barInnerH = math.max(1, barHeight - 2 * barBorder)
+  return extraH, {
+    center       = { x = barCx, y = barCy },
+    size         = { w = barW, h = barHeight },
+    innerSize    = { w = barInnerW, h = barInnerH },
+    border       = barBorder,
+    widthRatio   = barW / safeInnerW,
+    bottomMargin = barBottomMargin,
+    countsCenter = { x = barCx, y = countsCy },
+    countsSize   = { w = countsW, h = countsHeight },
+    feedbackAnchor = { x = barCx, y = barCy },
+    feedbackSize   = { w = feedbackW, h = feedbackH },
+    feedbackRise   = 14 * scale,
+  }
 end
 
 function UiLayout.Compute(sw, sh)
@@ -49,12 +104,15 @@ function UiLayout.Compute(sw, sh)
 
   local joyX2 = math.min(sw * 0.45, math.max(430 * coreScale, sw * 0.18))
   local joyY2 = math.min(sh * 0.45, math.max(400 * coreScale, sh * 0.35))
-  local jumpW = math.min(sw * 0.45, math.max(480 * coreScale, sw * 0.21))
-  local jumpY2 = math.min(sh * 0.46, math.max(448 * coreScale, sh * 0.415))
+  local jumpW = math.min(sw * 0.45, math.max(560 * coreScale, sw * 0.23))
+  local jumpY2 = math.min(sh * 0.46, math.max(456 * coreScale, sh * 0.415))
 
   local sysRailW = math.max(safeX, math.min(sw * 0.16, 152 * coreScale))
   local leftSysRailX = sysRailW
   local rightSysRailX = sw - sysRailW
+  -- CoreGui 左上返回/相机/购物车与右侧语音/聊天/表情为两块贴角固定像素局部区域：
+  -- 按 coreScale 缩放并取完整线上包络（含图标间隙），不拉通整条全高侧轨。
+  local nativeBarW = math.max(safeX, math.min(sw * 0.16, 168 * coreScale))
 
   local zones = {
     leftSysRail = {
@@ -95,15 +153,22 @@ function UiLayout.Compute(sw, sh)
       h      = 156 * coreScale,
       radius = 78 * coreScale,
     },
+    rushCore = {
+      cx     = sw - 455 * coreScale,
+      cy     = 258 * coreScale,
+      w      = 132 * coreScale,
+      h      = 132 * coreScale,
+      radius = 66 * coreScale,
+    },
     topLeftSys = {
       x1 = 0,
-      y1 = topLeftSafeY,
-      x2 = math.min(sw * 0.40, math.max(416 * coreScale, sw * 0.22)),
+      y1 = sh - 436 * coreScale,
+      x2 = nativeBarW,
       y2 = sh,
     },
     topRightSys = {
-      x1 = sw - math.min(sw * 0.40, math.max(280 * coreScale, sw * 0.16)),
-      y1 = topSafeY,
+      x1 = sw - nativeBarW,
+      y1 = sh - 592 * coreScale,
       x2 = sw,
       y2 = sh,
     },
@@ -126,9 +191,18 @@ function UiLayout.Compute(sw, sh)
   local ringBandTop = zones.centerClear.y1 - 4 * scale
   if ringBandTop - ringBottomMargin < 16 then
     ringBottomMargin = math.max(1, math.min(ringBottomMargin, zones.centerClear.y1 * 0.12))
-    ringBandTop = math.max(ringBottomMargin + 8, zones.centerClear.y1 - 1)
   end
-  local ringBandH = math.max(8, ringBandTop - ringBottomMargin)
+  local ringBandH
+
+  -- 本人横向血条与刀数/击杀底栏占用底部安全带，环形 HUD 整体上移并保持既有外径与刻度几何。
+  local extraH, selfHealthBar = compute_self_health_bar(
+    sw, sh, scale, safeBottom, safeInnerW, zones, ringLeftLimit, ringRightLimit, ringSideMargin, ringBottomMargin
+  )
+  zones.centerClear.y1 = zones.centerClear.y1 + extraH
+  ringBottomMargin = ringBottomMargin + extraH
+  ringBandTop = zones.centerClear.y1 - 4 * scale
+  ringBandH = math.max(8, ringBandTop - ringBottomMargin)
+
   local ringCorridorW = math.max(8, math.min(sw - 2, ringRightLimit - ringLeftLimit - 2 * ringSideMargin))
   local capsuleSideGap = 8 * scale
   local capsuleMinSideW = 76 * scale
@@ -171,46 +245,50 @@ function UiLayout.Compute(sw, sh)
   local hpDeltaX = ringCx + outerR + capsuleSideGap + hpDeltaSizeW * 0.5
   local hpDeltaY = ringCy - capsuleStepY
 
-  local leftPanelW = compute_side_panel_w(zones.centerClear.x1 - leftSysRailX - 8 * scale, scale, railInnerW)
-  local rightPanelW = compute_side_panel_w(rightSysRailX - zones.centerClear.x2 - 8 * scale, scale, railInnerW)
+  -- 左榜位于左上局部原生栏右侧并贴屏幕顶；右栏（折叠属性入口 + 属性面板 + 右下集群）收在右局部原生栏与中央净空之间的走廊。
+  local colGap = math.max(4, 8 * scale)
+  local leftColLeft = zones.topLeftSys.x2 + colGap
+  local leftColRight = zones.centerClear.x1 - colGap
+  local rightColLeft = zones.centerClear.x2 + colGap
+  local rightColRight = math.min(rightSysRailX, zones.topRightSys.x1) - colGap
+  local rightCorridorW = math.max(1, rightColRight - rightColLeft)
+  local rightColCenterX = (rightColLeft + rightColRight) * 0.5
+  local topMargin = math.max(4, 12 * scale)
+  local upperTopY = sh - topMargin
 
-  local baseUseItemSize = 120 * scale
-  if sh >= 720 and sw >= 1024 then
-    baseUseItemSize = math.max(80, baseUseItemSize)
-  end
-  local useItemBottomEdge = zones.jumpCore.cy + zones.jumpCore.radius + 16 * coreScale
-  local maxUseItemH = math.max(1, (topSafeY - 8 * scale - useItemBottomEdge) * 0.45)
-  local useItemW = math.max(1, math.min(baseUseItemSize, rightPanelW, maxUseItemH))
-  local useItemH = useItemW
-  if useItemBottomEdge + useItemH > topSafeY - 4 * scale then
-    useItemBottomEdge = math.max(0, topSafeY - 4 * scale - useItemH)
-  end
-  local useItemMinCX = zones.centerClear.x2 + 8 * scale + useItemW * 0.5
-  local useItemMaxCX = rightSysRailX - useItemW * 0.5
-  local desiredUseCX = zones.jumpCore.cx - 60 * coreScale
-  local useItemCenterX
-  if useItemMinCX <= useItemMaxCX then
-    useItemCenterX = clamp(desiredUseCX, useItemMinCX, useItemMaxCX)
-  else
-    useItemCenterX = clamp(rightSysRailX - useItemW * 0.5, useItemW * 0.5, sw - useItemW * 0.5)
-  end
-  local useItemCenterY = useItemBottomEdge + useItemH * 0.5
-  local useItemTopEdge = useItemBottomEdge + useItemH
+  local clusterBottom = zones.jump.y2 + colGap
+  local availAboveCluster = math.max(4, upperTopY - clusterBottom)
+  local skillColGap = math.min(12 * scale, rightCorridorW * 0.08)
+  local skillD = math.max(1, math.min(120 * scale, (rightCorridorW - skillColGap) * 0.5, availAboveCluster * 0.20))
+  local skillRowGap = math.max(2, math.min(12 * scale, skillD * 0.14))
+  local itemTarget = math.max(80, math.min(120, 120 * scale))
+  local itemSize = math.max(1, math.min(itemTarget, rightCorridorW, availAboveCluster * 0.24))
+  local skillCenterY = clamp(clusterBottom + itemSize + skillRowGap + skillD * 0.5, skillD * 0.5, sh - skillD * 0.5)
+  local skillDefenseCenterX = clamp(rightColLeft + skillD * 0.5, skillD * 0.5, sw - skillD * 0.5)
+  local skillAttackCenterX = clamp(rightColRight - skillD * 0.5, skillD * 0.5, sw - skillD * 0.5)
+  local skillReserveArea = {
+    x1 = math.min(skillDefenseCenterX, skillAttackCenterX) - skillD * 0.5,
+    y1 = skillCenterY - skillD * 0.5,
+    x2 = math.max(skillDefenseCenterX, skillAttackCenterX) + skillD * 0.5,
+    y2 = skillCenterY + skillD * 0.5,
+  }
+  local clusterTop = clusterBottom + itemSize + skillRowGap + skillD
 
-  local rightTopGap = 6 * scale
-  local rightSecGap = 6 * scale
-  local rightItemGap = 8 * scale
-  local upperTopY = topSafeY - rightTopGap
-  local leftUpperTopY = topLeftSafeY - rightTopGap
-  local leftUpperBudget = math.max(1, leftUpperTopY - (zones.joystick.y2 + rightItemGap))
-  local miniBoardW = leftPanelW
-  local miniBoardH = math.max(1, math.min(164 * scale, leftUpperBudget * 0.48))
-  local miniBoardTop = leftUpperTopY
-  local miniBoardCenterX = leftSysRailX + miniBoardW * 0.5
-  local miniBoardCenterY = miniBoardTop - miniBoardH * 0.5
+  local useItemW = itemSize
+  local useItemH = itemSize
+  local useItemCenterX = clamp(rightColCenterX, useItemW * 0.5, sw - useItemW * 0.5)
+  local useItemCenterY = clamp(clusterBottom + useItemH * 0.5, useItemH * 0.5, sh - useItemH * 0.5)
+
+  local rightSecGap = math.max(3, 6 * scale)
+  local rightItemGap = math.max(4, 8 * scale)
+  local miniBoardW = math.max(1, math.min(280 * scale, leftColRight - leftColLeft, railInnerW))
+  local miniBoardTop = upperTopY
+  local miniBoardH = math.max(1, math.min(176 * scale, miniBoardTop - zones.joystick.y2 - colGap))
+  local miniBoardCenterX = clamp(leftColLeft + miniBoardW * 0.5, miniBoardW * 0.5, sw - miniBoardW * 0.5)
+  local miniBoardCenterY = clamp(miniBoardTop - miniBoardH * 0.5, miniBoardH * 0.5, sh - miniBoardH * 0.5)
   local miniBoardBottom = miniBoardTop - miniBoardH
 
-  local upperBudget = math.max(1, upperTopY - (useItemTopEdge + rightItemGap))
+  local upperBudget = math.max(1, upperTopY - (clusterTop + rightItemGap))
 
   local idealToggleH = 48 * scale
   local idealStatsPad = 8 * scale
@@ -254,27 +332,30 @@ function UiLayout.Compute(sw, sh)
   end
 
   local statsTopY = upperTopY
-  local statsToggleW = math.min(196 * scale, rightPanelW)
-  local statsToggleCenterX = rightSysRailX - statsToggleW * 0.5
-  local statsToggleCenterY = statsTopY - statsToggleH * 0.5
+  local statsGridW = math.max(1, math.min(rightCorridorW, 320 * scale))
+  local statsToggleW = math.max(1, math.min(196 * scale, statsGridW))
+  local statsToggleCenterX = clamp(rightColCenterX, statsToggleW * 0.5, sw - statsToggleW * 0.5)
+  local statsToggleCenterY = clamp(statsTopY - statsToggleH * 0.5, statsToggleH * 0.5, sh - statsToggleH * 0.5)
 
-  local statsGridW = rightPanelW
   local statsGridGapX = math.min(8 * scale, statsGridW * 0.05)
   local statsCellW = math.max(1, (statsGridW - 2 * statsGridPad - statsGridGapX) * 0.5)
   local statsGridTop = statsTopY - statsToggleH - rightSecGap
-  local statsGridCenterX = rightSysRailX - statsGridW * 0.5
-  local statsGridCenterY = statsGridTop - statsGridH * 0.5
+  local statsGridCenterX = clamp(rightColCenterX, statsGridW * 0.5, sw - statsGridW * 0.5)
+  local statsGridCenterY = clamp(statsGridTop - statsGridH * 0.5, statsGridH * 0.5, sh - statsGridH * 0.5)
 
-  local fxBannerH = math.min(68 * scale, math.max(1, topSafeY - zones.centerClear.y2 - 2 * rightTopGap))
-  local miniBoardRight = leftSysRailX + miniBoardW
-  local statsLeft = rightSysRailX - math.max(statsGridW, statsToggleW)
+  local fxBannerGap = math.max(4, 8 * scale)
+  local fxBannerMinBottom = zones.centerClear.y2 + fxBannerGap
+  local fxBannerMaxTop = math.min(topSafeY, sh - 4 * scale) - fxBannerGap * 0.5
+  local fxBannerH = math.min(68 * scale, math.max(1, fxBannerMaxTop - fxBannerMinBottom))
+  local fxBannerCenterY = clamp((fxBannerMinBottom + fxBannerMaxTop) * 0.5, fxBannerH * 0.5 + 1, sh - fxBannerH * 0.5 - 1)
+  local miniBoardRight = miniBoardCenterX + miniBoardW * 0.5
+  local statsLeft = math.min(statsGridCenterX - statsGridW * 0.5, statsToggleCenterX - statsToggleW * 0.5)
   local maxBannerHalf = math.min(
-    statsLeft - sw * 0.5,
-    sw * 0.5 - math.max(zones.topLeftSys.x2, miniBoardRight)
-  ) - 12 * scale
-  local maxBannerW = maxBannerHalf > 0 and (2 * maxBannerHalf) or railInnerW
+    math.min(statsLeft, zones.centerClear.x2) - sw * 0.5,
+    sw * 0.5 - math.max(miniBoardRight, zones.centerClear.x1)
+  ) - fxBannerGap
+  local maxBannerW = maxBannerHalf > 0 and (2 * maxBannerHalf) or 1
   local fxBannerW = math.max(1, math.min(820 * scale, sw * 0.48, maxBannerW, railInnerW))
-  local fxBannerCenterY = upperTopY - fxBannerH * 0.5
 
   local tutorialBannerW = math.max(1, math.min(640 * scale, sw * 0.52, railInnerW))
   local tutorialBannerH = math.max(1, math.min(64 * scale, math.max(36 * scale, sh * 0.062)))
@@ -283,17 +364,17 @@ function UiLayout.Compute(sw, sh)
   local tutorialFeedbackW = math.max(1, math.min(520 * scale, sw * 0.48, railInnerW))
   local tutorialFeedbackH = math.max(1, math.min(38 * scale, math.max(24 * scale, sh * 0.035)))
   local tutorialFeedbackCenterY = tutorialBannerCenterY - tutorialBannerH * 0.5 - 6 * scale - tutorialFeedbackH * 0.5
-  local tutorialProtectionW = math.max(1, math.min(220 * scale, leftPanelW))
+  local tutorialProtectionW = math.max(1, math.min(220 * scale, miniBoardW))
   local tutorialProtectionH = math.max(1, math.min(44 * scale, math.max(28 * scale, miniBoardH * 0.32)))
-  local tutorialProtectionCenterX = leftSysRailX + tutorialProtectionW * 0.5
-  local tutorialProtectionCenterY = leftUpperTopY - tutorialProtectionH * 0.5
-  local tutorialSkipW = math.max(1, math.min(132 * scale, rightPanelW))
+  local tutorialProtectionCenterX = miniBoardCenterX
+  local tutorialProtectionCenterY = miniBoardTop - tutorialProtectionH * 0.5
+  local tutorialSkipW = math.max(1, math.min(132 * scale, statsToggleW))
   local tutorialSkipH = math.max(1, math.min(46 * scale, statsToggleH))
-  local tutorialSkipCenterX = rightSysRailX - tutorialSkipW * 0.5
-  local tutorialSkipCenterY = upperTopY - tutorialSkipH * 0.5
-  local tutorialRelearnW = math.max(1, math.min(150 * scale, leftPanelW))
+  local tutorialSkipCenterX = statsToggleCenterX
+  local tutorialSkipCenterY = statsToggleCenterY
+  local tutorialRelearnW = math.max(1, math.min(150 * scale, miniBoardW))
   local tutorialRelearnH = math.max(1, math.min(42 * scale, statsToggleH))
-  local tutorialRelearnCenterX = leftSysRailX + tutorialRelearnW * 0.5
+  local tutorialRelearnCenterX = miniBoardCenterX
   local tutorialRelearnCenterY = miniBoardBottom - 8 * scale - tutorialRelearnH * 0.5
 
   local hud = {
@@ -305,6 +386,7 @@ function UiLayout.Compute(sw, sh)
     bladeTickLength     = bladeTickLength,
     bladeTickMinW       = bladeTickMinW,
     bladeTickMaxW       = bladeTickMaxW,
+    selfHealthBar       = selfHealthBar,
     capsules            = {
       pillW   = capsuleW,
       pillH   = capsuleH,
@@ -314,9 +396,13 @@ function UiLayout.Compute(sw, sh)
       centerY = ringCy,
     },
     statusCapsuleArea = {
-      x1 = capsuleLeftX - capsuleW * 0.5,
-      y1 = ringBottomMargin,
-      x2 = capsuleRightX + capsuleW * 0.5,
+      x1 = math.min(capsuleLeftX - capsuleW * 0.5,
+        selfHealthBar.center.x - selfHealthBar.size.w * 0.5,
+        selfHealthBar.center.x - selfHealthBar.countsSize.w * 0.5),
+      y1 = math.min(ringBottomMargin, selfHealthBar.bottomMargin),
+      x2 = math.max(capsuleRightX + capsuleW * 0.5,
+        selfHealthBar.center.x + selfHealthBar.size.w * 0.5,
+        selfHealthBar.center.x + selfHealthBar.countsSize.w * 0.5),
       y2 = ringBandTop,
     },
     hpDeltaAnchor       = { x = hpDeltaX, y = hpDeltaY },
@@ -333,6 +419,21 @@ function UiLayout.Compute(sw, sh)
     statsItemSize     = { w = statsCellW, h = statsCellH },
     useItemCenter     = { x = useItemCenterX, y = useItemCenterY },
     useItemSize       = { w = useItemW, h = useItemH },
+    skills            = {
+      attack = {
+        center = { x = skillAttackCenterX, y = skillCenterY },
+        size = { w = skillD, h = skillD },
+        diameter = skillD,
+        keyHint = "Q",
+      },
+      defense = {
+        center = { x = skillDefenseCenterX, y = skillCenterY },
+        size = { w = skillD, h = skillD },
+        diameter = skillD,
+        keyHint = "R",
+      },
+      reserveArea = skillReserveArea,
+    },
     fxBannerCenter    = { x = sw * 0.5, y = fxBannerCenterY },
     fxBannerSize      = { w = fxBannerW, h = fxBannerH },
     miniBoardCenter   = { x = miniBoardCenterX, y = miniBoardCenterY },
@@ -436,7 +537,10 @@ function UiLayout.Compute(sw, sh)
   }
 
   local lbSafeH = math.max(1, sh - 2 * safeBottom)
-  local lbAvailW = math.max(1, sw - 2 * safeX - math.min(32 * scale, safeInnerW * 0.1))
+  local lbAvailW = math.max(1, math.min(
+    sw - 2 * safeX - math.min(32 * scale, safeInnerW * 0.1),
+    sw - 2 * nativeBarW - math.max(4, 8 * scale)
+  ))
   local lbCenteredHalfH = math.min(topSafeY - sh * 0.5, sh * 0.5 - safeBottom)
   local lbAvailH = lbCenteredHalfH > 0 and (2 * lbCenteredHalfH) or lbSafeH
   local leaderboard = {
@@ -454,17 +558,18 @@ function UiLayout.Compute(sw, sh)
     h = gmToggleH,
   }
   local gmDrawerBottom = zones.joystick.y2 + gmGap
-  local gmDrawerTop = miniBoardBottom - gmGap
+  local gmLeftX = math.max(leftSysRailX, zones.topLeftSys.x2)
+  local gmDrawerTop = math.min(miniBoardBottom, topLeftSafeY) - gmGap
   if gmDrawerTop < gmDrawerBottom + gmToggleH then
     gmDrawerTop = math.max(gmToggleH, miniBoardBottom - math.min(gmGap, 4 * scale))
     gmDrawerBottom = math.max(0, math.min(zones.joystick.y2, gmDrawerTop - gmToggleH))
   end
   local gmDrawerH = math.max(0, gmDrawerTop - gmDrawerBottom)
   local gmMinUsableW = math.min(180 * scale, railInnerW)
-  local gmClearW = zones.centerClear.x1 - leftSysRailX - gmGap
+  local gmClearW = zones.centerClear.x1 - gmLeftX - math.min(gmGap, math.max(1, 2 * scale))
   local gmCompactFallback = gmClearW < gmMinUsableW
   local gmDrawerW = math.min(340 * scale, math.max(gmClearW, gmMinUsableW))
-  gmDrawerW = math.max(0, math.min(gmDrawerW, railInnerW))
+  gmDrawerW = math.max(0, math.min(gmDrawerW, railInnerW, sw - gmLeftX))
   local gmHeaderH = math.max(36, 44 * scale)
   local gmTabBarH = math.max(34, 42 * scale)
   local gmFooterH = math.max(44, 50 * scale)
@@ -495,7 +600,7 @@ function UiLayout.Compute(sw, sh)
     drawerTop         = gmDrawerTop,
     toggleSize        = gmToggleSize,
     toggleCenter      = {
-      x = leftSysRailX + gmToggleSize.w * 0.5,
+      x = clamp(gmLeftX + gmToggleSize.w * 0.5, gmToggleSize.w * 0.5, math.max(gmToggleSize.w * 0.5, sw - gmToggleSize.w * 0.5)),
       y = gmDrawerTop - gmToggleSize.h * 0.5,
     },
     drawerSize        = {
@@ -503,7 +608,7 @@ function UiLayout.Compute(sw, sh)
       h = gmDrawerH,
     },
     drawerCenter      = {
-      x = leftSysRailX + gmDrawerW * 0.5,
+      x = gmLeftX + gmDrawerW * 0.5,
       y = (gmDrawerBottom + gmDrawerTop) * 0.5,
     },
     headerH           = gmHeaderH,
@@ -577,8 +682,11 @@ function UiLayout.ClampLeaderArrow(edgeX, edgeY, layout, pad)
   local scale = layout.scale or 1.0
   local margin = (type(pad) == "number" and pad >= 0) and pad or (36 * scale)
 
-  local leftBound = math.max(layout.safeX or 0, layout.leftSysRailX or 0)
-  local rightBound = math.min(sw - (layout.safeX or 0), layout.rightSysRailX or sw)
+  local z = layout.zones
+  local nativeLeftX = (z and z.topLeftSys and z.topLeftSys.x2) or 0
+  local nativeRightX = (z and z.topRightSys and z.topRightSys.x1) or sw
+  local leftBound = math.max(layout.safeX or 0, layout.leftSysRailX or 0, nativeLeftX)
+  local rightBound = math.min(sw - (layout.safeX or 0), layout.rightSysRailX or sw, nativeRightX)
   local minX = leftBound + margin
   local maxX = rightBound - margin
   if minX > maxX then

@@ -330,6 +330,7 @@ function UiHudView:PushFxEvent(ev, localUserId, now, worldDecided, sourceSuppres
     end
   end
   self._feedbackArrow:push_fx_event(ev, effLocalId, now, self.api, sourceSuppressed)
+  self._survival:push_fx_event(ev, effLocalId, now)
 end
 
 UiHudView.OnCombatFx = UiHudView.PushFxEvent
@@ -415,6 +416,7 @@ function UiHudView:Step(now, dt)
   end
   self._feedbackArrow:step(now, dt, self.api)
   self._tutorial:step(now, dt)
+  self._survival:step(now, dt, self.api)
 end
 
 return UiHudView
