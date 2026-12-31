@@ -120,6 +120,8 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
 
     rt:on_player_join("killer", "Killer")
     rt:on_player_join("hero", "Hero")
+    CombatTestHelpers.skip_tutorial(rt, "killer")
+    CombatTestHelpers.skip_tutorial(rt, "hero")
     CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 19)
     local charHero = host:get_character("hero")
     assert.is_near(10.0 + 5.0, charHero.attrs.B_ProtectedEnd, 1e-6)
@@ -188,6 +190,7 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 0, maxBots = 4 })
 
     rt:on_player_join("duelist", "Duelist")
+    CombatTestHelpers.skip_tutorial(rt, "duelist")
     CombatTestHelpers.wait_immunity_end(host, rt, { "duelist" })
 
     local spawnNow = host.ports.clock.now()
@@ -286,6 +289,7 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 0, maxBots = 4 })
 
     rt:on_player_join("prey", "Prey")
+    CombatTestHelpers.skip_tutorial(rt, "prey")
     CombatTestHelpers.wait_immunity_end(host, rt, { "prey" })
     CombatTestHelpers.damage_player_to(host, rt, "prey", 20, { x = 8.0, y = 0.0, z = -35.0, allowClash = true })
     CombatTestHelpers.gm_break_all_blades(rt, "prey")
@@ -367,9 +371,11 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 0, maxBots = 4 })
 
     rt:on_player_join("target", "Target")
+    CombatTestHelpers.skip_tutorial(rt, "target")
     CombatTestHelpers.wait_immunity_end(host, rt, { "target" })
 
     rt:on_player_join("hero", "Hero")
+    CombatTestHelpers.skip_tutorial(rt, "hero")
     local charHero = host:get_character("hero")
 
     assert_protected_pickup_and_ice_break(host, rt, "hero", {

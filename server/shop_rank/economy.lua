@@ -2,6 +2,7 @@ local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Protocol = require("common.protocol.api").Protocol
 local Stats = require("common.kernel.api").Stats
+local TutorialState = require("common.kernel.api").TutorialState
 
 local Economy = {}
 Economy.__index = Economy
@@ -79,6 +80,10 @@ function Economy.build_perm_record(player)
   if floorRec.kill > 0 or floorRec.respawn > 0 then
     record.archiveFloor = floorRec
   end
+  local tutorial = TutorialState.copy(player and player.tutorial)
+  if tutorial and tutorial.status ~= TutorialState.STATUS.UNAVAILABLE then
+    record.tutorial = tutorial
+  end
   return record
 end
 
@@ -106,7 +111,7 @@ end
 
 function Economy:load_player_perm(storage, userId)
   if Config.is_dummy_user_id(userId) then
-    return Stats.copy_stats(nil, Config.MAX_PERM_STEPS), 0, false, true, { kill = 0, respawn = 0 }
+    return Stats.copy_stats(nil, Config.MAX_PERM_STEPS), 0, false, true, { kill = 0, respawn = 0 }, nil
   end
   local pending = self.pendingDirty[userId]
   if pending then
@@ -114,7 +119,8 @@ function Economy:load_player_perm(storage, userId)
       Stats.clamp(pending.permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS),
       true,
       true,
-      sanitize_archive_floor(pending.archiveFloor)
+      sanitize_archive_floor(pending.archiveFloor),
+      TutorialState.copy(pending.tutorial)
   end
 
   local saved, loadOk = nil, true
@@ -137,7 +143,8 @@ function Economy:load_player_perm(storage, userId)
   local archiveFloor = (loadOk and type(saved) == "table")
       and sanitize_archive_floor(saved.archiveFloor)
     or { kill = 0, respawn = 0 }
-  return permStats, Stats.clamp(charms, 0, Config.MAX_RESPAWN_CHARMS), false, loadOk, archiveFloor
+  local savedTutorial = (loadOk and type(saved) == "table") and TutorialState.copy(saved.tutorial) or nil
+  return permStats, Stats.clamp(charms, 0, Config.MAX_RESPAWN_CHARMS), false, loadOk, archiveFloor, savedTutorial
 end
 
 function Economy:mark_dirty(player)
@@ -149,6 +156,18 @@ function Economy:mark_dirty(player)
 end
 
 local PERM_STAT_KEYS = { "lv", "cnt", "spd", "len", "move", "hp" }
+
+local function tutorials_equal(a, b)
+  local ta = type(a) == "table" and TutorialState.sanitize(a) or nil
+  local tb = type(b) == "table" and TutorialState.sanitize(b) or nil
+  if ta == nil or tb == nil then
+    return ta == nil and tb == nil
+  end
+  if ta.status ~= tb.status or ta.step ~= tb.step or ta.rewardClaimed ~= tb.rewardClaimed then
+    return false
+  end
+  return math.abs(ta.protectionRemain - tb.protectionRemain) <= 1e-9
+end
 
 local function records_equal(a, b)
   if a == b then
@@ -174,6 +193,9 @@ local function records_equal(a, b)
   if fa.kill ~= fb.kill or fa.respawn ~= fb.respawn then
     return false
   end
+  if not tutorials_equal(a.tutorial, b.tutorial) then
+    return false
+  end
   return true
 end
 
@@ -186,11 +208,15 @@ local function flush_record(self, storage, userId, record, player)
   end
   local ok, err = storage.save_perm(userId, record)
   if ok then
-    if self.pendingDirty[userId] and records_equal(self.pendingDirty[userId], record) then
+    if player then
+      local current = Economy.build_perm_record(player)
+      if records_equal(current, record) then
+        player.permDirty = false
+        player.tutorialDirty = false
+        self.pendingDirty[userId] = nil
+      end
+    elseif self.pendingDirty[userId] and records_equal(self.pendingDirty[userId], record) then
       self.pendingDirty[userId] = nil
-    end
-    if player and records_equal(Economy.build_perm_record(player), record) then
-      player.permDirty = false
     end
     return true, nil
   end
@@ -211,7 +237,7 @@ function Economy:flush_player(player, storage)
     return false, 0, "perm_load_failed"
   end
   local uid = player.userId
-  if not player.permDirty and not self.pendingDirty[uid] then
+  if not player.permDirty and not player.tutorialDirty and not self.pendingDirty[uid] then
     return true, 0
   end
   local record = Economy.build_perm_record(player)
@@ -239,7 +265,10 @@ function Economy:flush_all(players, storage)
   local uids = {}
 
   for uid, player in pairs(players or {}) do
-    if (not is_dummy_user(uid, player)) and (not player.permLoadFailed) and (player.permDirty or self.pendingDirty[uid]) then
+    if (not is_dummy_user(uid, player))
+      and (not player.permLoadFailed)
+      and (player.permDirty or player.tutorialDirty or self.pendingDirty[uid])
+    then
       recordsByUid[uid] = {
         record = Economy.build_perm_record(player),
         player = player,
@@ -258,6 +287,10 @@ function Economy:flush_all(players, storage)
       local pendingFloor = sanitize_archive_floor(pending.archiveFloor)
       if pendingFloor.kill > 0 or pendingFloor.respawn > 0 then
         copiedRecord.archiveFloor = pendingFloor
+      end
+      local pendingTutorial = TutorialState.copy(pending.tutorial)
+      if pendingTutorial and pendingTutorial.status ~= TutorialState.STATUS.UNAVAILABLE then
+        copiedRecord.tutorial = pendingTutorial
       end
       recordsByUid[uid] = {
         record = copiedRecord,

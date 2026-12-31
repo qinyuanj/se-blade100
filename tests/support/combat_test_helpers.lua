@@ -138,7 +138,7 @@ end
 function CombatTestHelpers.wait_immunity_end(host, rt, userIds, dt)
   local stepDt = dt or Config.FIXED_DT
   local guard = 0
-  while guard < 600 do
+  while guard < 900 do
     local pending = false
     for _, uid in ipairs(userIds) do
       local snap = rt:get_player_snapshot(uid)
@@ -155,6 +155,13 @@ function CombatTestHelpers.wait_immunity_end(host, rt, userIds, dt)
     host:tick_frames(rt, 1, stepDt)
   end
   error("timed out waiting for protection/invulnerability to expire")
+end
+
+function CombatTestHelpers.skip_tutorial(rt, userId)
+  local snap = rt:get_player_snapshot(userId)
+  if snap and not snap.isBot and not snap.isDummy and snap.tutorial and snap.tutorial.active then
+    rt:on_intent(userId, { kind = Config.INTENT_KIND.SKIP_TUTORIAL })
+  end
 end
 
 function CombatTestHelpers.reforge_to_single_blade(host, rt, userId, dt)

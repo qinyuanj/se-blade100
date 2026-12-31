@@ -1,6 +1,7 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local FakeHost = require("tests.support.fake_host")
+local CombatTestHelpers = require("tests.support.combat_test_helpers")
 local Runtime = require("server.app.api").Runtime
 
 describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
@@ -35,6 +36,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
+    CombatTestHelpers.skip_tutorial(rt, "p1")
     local char = host:get_character("p1")
 
     assert.is_true(char.controller.climbEnabled)
@@ -62,6 +64,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
 
     assert.is_true(rt:on_gm_command("p1", { action = "reset_stats" }, true).ok)
     rt:on_player_join("p2", "Caster")
+    CombatTestHelpers.skip_tutorial(rt, "p2")
     host:set_player_position("p1", 0.0, 2.0, 30.0)
     host:set_player_position("p2", 6.0, 2.0, 30.0)
     assert.is_true(rt:on_gm_command("p2", { action = "give_held_item", itemId = Config.HELD_ITEM.FLASHBANG }, true).ok)
@@ -123,6 +126,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
+    CombatTestHelpers.skip_tutorial(rt, "p1")
     host:tick_frames(rt, 149, 1 / 30)
     local char = host:get_character("p1")
     assert.are.equal("protected", char.fresnel.mode)
@@ -327,6 +331,8 @@ describe("blade100 runtime room snapshot (read-only)", function()
 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
+    CombatTestHelpers.skip_tutorial(rt, "p1")
+    CombatTestHelpers.skip_tutorial(rt, "p2")
 
     local spawnSnap = rt:get_player_snapshot("p1")
     assert.is_true(spawnSnap.isProtected)

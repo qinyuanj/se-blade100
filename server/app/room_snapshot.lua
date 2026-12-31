@@ -1,6 +1,7 @@
 local Kernel = require("common.kernel.api")
 local Config = Kernel.Config
 local Stats = Kernel.Stats
+local TutorialState = Kernel.TutorialState
 local StateMatrix = require("server.core.api").StateMatrix
 
 local RoomSnapshot = {}
@@ -194,6 +195,7 @@ function RoomSnapshot.build_player(player, now)
     dirtyKillDelta = player.dirtyKillDelta or 0,
     dirtyRespawnDelta = player.dirtyRespawnDelta or 0,
     deathSnapshot = copy_death_snapshot(player.deathSnapshot),
+    tutorial = TutorialState.snapshot(player.tutorial),
   }
 end
 

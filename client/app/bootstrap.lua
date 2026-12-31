@@ -219,6 +219,8 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
         Enums = e.Enums,
         onUseHeldItem = actions.onUseHeldItem,
         onBuyShopItem = actions.onBuyShopItem,
+        onSkipTutorial = actions.onSkipTutorial,
+        onRelearnTutorial = actions.onRelearnTutorial,
         onOpenLeaderboards = function()
           safe_view_call("LeaderboardView", leaderboardView.Open, leaderboardView, "kill")
         end,
@@ -327,6 +329,12 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
     s:call(spoke.Effect.new("HudSuppressedSync", function(es)
       local suppressed = es:d(signals.combatHudSuppressed)
       safe_view_call("HudView", hudView.SetCombatHudSuppressed, hudView, suppressed)
+    end))
+
+    s:call(spoke.Effect.new("HudTutorialSync", function(es)
+      local tutorial = es:d(signals.tutorial)
+      local now = actions.readServerTime and actions.readServerTime() or nil
+      safe_view_call("HudView", hudView.UpdateTutorial, hudView, tutorial, now)
     end))
 
     s:call(spoke.Effect.new("HudCombatSync", function(es)
@@ -706,6 +714,12 @@ local function mount_session(opts)
       end,
       onCancelPause = function()
         hud:cancel_paid_respawn()
+      end,
+      onSkipTutorial = function()
+        hud:request_skip_tutorial()
+      end,
+      onRelearnTutorial = function()
+        hud:request_relearn_tutorial()
       end,
       onLeaderboardVisibilityChange = function(isOpen)
         hud:set_leaderboard_open(isOpen == true)

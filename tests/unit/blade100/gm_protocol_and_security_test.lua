@@ -772,7 +772,22 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
   end)
 
   it("Economy 彻底禁止假人购买、支付暂停与永久资产持久化读写", function()
-    local host = FakeHost.new({ start_time = 0.0, seed = 503 })
+    local host = FakeHost.new({
+      start_time = 0.0,
+      seed = 503,
+      perm_storage = {
+        real_1 = {
+          version = 1,
+          permStats = {},
+          tutorial = {
+            status = "skipped",
+            step = "move",
+            protectionRemain = 0.0,
+            rewardClaimed = false,
+          },
+        },
+      },
+    })
     local rt = Runtime.new(host.ports)
     rt:on_player_join("real_1", "Hero")
     local spawnRes = rt:on_gm_command("real_1", { action = "spawn_dummy", preset = "normal" }, true)

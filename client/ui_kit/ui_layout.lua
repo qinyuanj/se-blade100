@@ -276,6 +276,26 @@ function UiLayout.Compute(sw, sh)
   local fxBannerW = math.max(1, math.min(820 * scale, sw * 0.48, maxBannerW, railInnerW))
   local fxBannerCenterY = upperTopY - fxBannerH * 0.5
 
+  local tutorialBannerW = math.max(1, math.min(640 * scale, sw * 0.52, railInnerW))
+  local tutorialBannerH = math.max(1, math.min(64 * scale, math.max(36 * scale, sh * 0.062)))
+  local tutorialBannerCenterX = sw * 0.5
+  local tutorialBannerCenterY = upperTopY - tutorialBannerH * 0.5
+  local tutorialFeedbackW = math.max(1, math.min(520 * scale, sw * 0.48, railInnerW))
+  local tutorialFeedbackH = math.max(1, math.min(38 * scale, math.max(24 * scale, sh * 0.035)))
+  local tutorialFeedbackCenterY = tutorialBannerCenterY - tutorialBannerH * 0.5 - 6 * scale - tutorialFeedbackH * 0.5
+  local tutorialProtectionW = math.max(1, math.min(220 * scale, leftPanelW))
+  local tutorialProtectionH = math.max(1, math.min(44 * scale, math.max(28 * scale, miniBoardH * 0.32)))
+  local tutorialProtectionCenterX = leftSysRailX + tutorialProtectionW * 0.5
+  local tutorialProtectionCenterY = leftUpperTopY - tutorialProtectionH * 0.5
+  local tutorialSkipW = math.max(1, math.min(132 * scale, rightPanelW))
+  local tutorialSkipH = math.max(1, math.min(46 * scale, statsToggleH))
+  local tutorialSkipCenterX = rightSysRailX - tutorialSkipW * 0.5
+  local tutorialSkipCenterY = upperTopY - tutorialSkipH * 0.5
+  local tutorialRelearnW = math.max(1, math.min(150 * scale, leftPanelW))
+  local tutorialRelearnH = math.max(1, math.min(42 * scale, statsToggleH))
+  local tutorialRelearnCenterX = leftSysRailX + tutorialRelearnW * 0.5
+  local tutorialRelearnCenterY = miniBoardBottom - 8 * scale - tutorialRelearnH * 0.5
+
   local hud = {
     ringCenter          = { x = ringCx, y = ringCy },
     ringOuterDiameter   = ringOuterDiameter,
@@ -317,6 +337,18 @@ function UiLayout.Compute(sw, sh)
     fxBannerSize      = { w = fxBannerW, h = fxBannerH },
     miniBoardCenter   = { x = miniBoardCenterX, y = miniBoardCenterY },
     miniBoardSize     = { w = miniBoardW, h = miniBoardH },
+    tutorial = {
+      bannerCenter     = { x = tutorialBannerCenterX, y = tutorialBannerCenterY },
+      bannerSize       = { w = tutorialBannerW, h = tutorialBannerH },
+      feedbackCenter   = { x = tutorialBannerCenterX, y = tutorialFeedbackCenterY },
+      feedbackSize     = { w = tutorialFeedbackW, h = tutorialFeedbackH },
+      protectionCenter = { x = tutorialProtectionCenterX, y = tutorialProtectionCenterY },
+      protectionSize   = { w = tutorialProtectionW, h = tutorialProtectionH },
+      skipCenter       = { x = tutorialSkipCenterX, y = tutorialSkipCenterY },
+      skipSize         = { w = tutorialSkipW, h = tutorialSkipH },
+      relearnCenter    = { x = tutorialRelearnCenterX, y = tutorialRelearnCenterY },
+      relearnSize      = { w = tutorialRelearnW, h = tutorialRelearnH },
+    },
   }
 
   local respawnSafeSide = math.max(safeX, leftSysRailX, sw - rightSysRailX)

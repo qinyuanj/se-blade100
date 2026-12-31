@@ -13,6 +13,7 @@ local CombatSettlement = require("server.app.combat_settlement")
 local SubsystemPorts = require("server.app.subsystem_ports")
 local RoomSnapshot = require("server.app.room_snapshot")
 local SettlementProbe = require("server.app.settlement_probe")
+local Tutorial = require("server.app.tutorial")
 
 local Runtime = {}
 Runtime.__index = Runtime
@@ -136,6 +137,7 @@ local function step_tick(self, now)
   CombatSettlement.step_pending_kill_drops(self, now, fxEvents)
   CombatSettlement.spawn_deaths_kill_drops(self, deaths, now, fxEvents)
   SessionLifecycle.step_status_timers(self, now, fxEvents)
+  Tutorial.step_tick(self, now)
   CombatSettlement.expire_world_drops(self, now)
   CombatSettlement.step_ice_refill(self, now)
 
