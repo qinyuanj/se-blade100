@@ -218,6 +218,7 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
         Color = e.Color,
         Enums = e.Enums,
         onUseHeldItem = actions.onUseHeldItem,
+        onUseBladeExpand = actions.onUseBladeExpand,
         onBuyShopItem = actions.onBuyShopItem,
         onOpenLeaderboards = function()
           safe_view_call("LeaderboardView", leaderboardView.Open, leaderboardView, "kill")
@@ -663,6 +664,13 @@ local function mount_session(opts)
     return false, "not_ready"
   end
 
+  local expandSkillFn = function()
+    if hud then
+      return hud:request_use_blade_expand()
+    end
+    return false, "not_ready"
+  end
+
   local sendIntentFn = opts.sendIntent
   if not sendIntentFn and e.RemoteEvent then
     local intentEvent = e.RemoteEvent.New(Config.EVENTS.INTENT)
@@ -700,6 +708,9 @@ local function mount_session(opts)
     panels = mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDock, is_session_disposed, {
       onUseHeldItem = function()
         useItemFn()
+      end,
+      onUseBladeExpand = function()
+        expandSkillFn()
       end,
       onBuyShopItem = function(goodsId)
         hud:request_buy_shop_item(goodsId)
@@ -767,6 +778,22 @@ local function mount_session(opts)
             gmView:ToggleExpanded()
           elseif not processed and isStudio and e.Enums.KeyCode.H ~= nil and inputObj and inputObj.KeyCode == e.Enums.KeyCode.H then
             toggle_hitbox_debug()
+          end
+        end)
+      end))
+    end
+  end
+
+  if e.game and e.Enums and e.Enums.KeyCode and e.Enums.KeyCode.Q ~= nil then
+    local inputBegan = get_input_began_signal(e)
+    if inputBegan and sessionConnDock ~= nil then
+      sessionConnDock:call("input_blade_expand", StaticScope.new("InputBladeExpandWatcher", function(s)
+        connect_signal_in_epoch(s, inputBegan, function(inputObj, processed)
+          if sessionDisposed or processed or not inputObj then
+            return
+          end
+          if inputObj.KeyCode == e.Enums.KeyCode.Q then
+            expandSkillFn()
           end
         end)
       end))

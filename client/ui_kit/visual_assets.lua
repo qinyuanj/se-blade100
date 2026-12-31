@@ -129,6 +129,22 @@ VisualAssets.HELD_ITEM_VISUALS = {
 }
 
 VisualAssets.FX_ASSETS = {
+  blade_expand = {
+    waveEffectId = "official://effect/2032",
+    trailEffectId = "official://effect/1986",
+    sparkEffectId = "official://effect/2073",
+    audioId = "official://audio/10757",
+    duration = 1.2,
+    trailDuration = 2.0,
+    volume = 92,
+    nearDistance = 22.0,
+    sparkCooldown = 0.06,
+    sparkDuration = 0.5,
+    sparkScale = 1.1,
+    waveScale = 1.6,
+    bladeColor = { r = 255, g = 158, b = 36 },
+    trailFollow = { offsetX = 0.0, offsetY = 0.55, offsetZ = 0.0, scale = 1.35, bindType = "POS" },
+  },
   ice_break = {
     effectId = "official://effect/320",
     audioId = "official://audio/4876",

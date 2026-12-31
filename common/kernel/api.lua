@@ -5,6 +5,7 @@ local Geometry = require("common.kernel.geometry")
 local KillBoardSort = require("common.kernel.kill_board_sort")
 local SpatialTopology = require("common.kernel.spatial_topology")
 local Stats = require("common.kernel.stats")
+local BladeSkillMath = require("common.kernel.blade_skill_math")
 
 return {
   Config = Config,
@@ -14,4 +15,5 @@ return {
   KillBoardSort = KillBoardSort,
   SpatialTopology = SpatialTopology,
   Stats = Stats,
+  BladeSkillMath = BladeSkillMath,
 }
