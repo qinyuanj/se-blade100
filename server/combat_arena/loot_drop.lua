@@ -327,7 +327,11 @@ function LootDrop.find_body_picker(playerGrid, drop, now)
     local snap = pickerQueryBuf[i]
     local p = snap and snap.player
     local ownerAllowed = drop.tutorialOwnerId == nil
-      or tostring(snap.userId) == tostring(drop.tutorialOwnerId)
+      or (tostring(snap.userId) == tostring(drop.tutorialOwnerId)
+        and type(p.tutorial) == "table"
+        and p.tutorial.status == "active"
+        and not p.tutorial.rewardClaimed
+        and not p.tutorial.guaranteeEnded)
     if ownerAllowed and p and StateMatrix.can_pickup_loot(p, now) and Geometry.height_diff_ok(snap.y, drop.y) then
       local dx = snap.x - drop.x
       local dz = snap.z - drop.z

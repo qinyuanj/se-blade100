@@ -164,6 +164,49 @@ function TutorialState.copy(raw)
   return TutorialState.sanitize(raw)
 end
 
+function TutorialState.merge_monotonic(remoteRaw, localRaw)
+  local remote = TutorialState.sanitize(remoteRaw)
+  local localState = TutorialState.sanitize(localRaw)
+  if remote == nil then
+    return localState
+  end
+  if localState == nil then
+    return remote
+  end
+
+  local status
+  local step
+  local remain
+  if remote.status == TutorialState.STATUS.COMPLETED or localState.status == TutorialState.STATUS.COMPLETED then
+    status = TutorialState.STATUS.COMPLETED
+    step = TutorialState.STEP.DONE
+    remain = 0.0
+  elseif remote.status == TutorialState.STATUS.SKIPPED or localState.status == TutorialState.STATUS.SKIPPED then
+    status = TutorialState.STATUS.SKIPPED
+    step = (localState.status == TutorialState.STATUS.SKIPPED and localState.step) or remote.step
+    remain = 0.0
+  else
+    status = TutorialState.STATUS.ACTIVE
+    if TutorialState.step_index(remote.step) > TutorialState.step_index(localState.step) then
+      step = remote.step
+    else
+      step = localState.step
+    end
+    remain = math.min(remote.protectionRemain, localState.protectionRemain)
+  end
+
+  local rewardClaimed = remote.rewardClaimed or localState.rewardClaimed
+  return TutorialState.sanitize({
+    status = status,
+    step = step,
+    protectionRemain = remain,
+    rewardClaimed = rewardClaimed,
+    guaranteeEnded = remote.guaranteeEnded or localState.guaranteeEnded or rewardClaimed,
+    hintExpandShown = remote.hintExpandShown or localState.hintExpandShown,
+    hintDefenseShown = remote.hintDefenseShown or localState.hintDefenseShown,
+  })
+end
+
 function TutorialState.resolve_for_player(raw, permStats, loadOk)
   if loadOk == false then
     return {

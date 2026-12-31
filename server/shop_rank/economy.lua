@@ -203,6 +203,24 @@ local function records_equal(a, b)
   return true
 end
 
+local function merge_record_for_save(existing, incoming, onMergedTutorial)
+  local merged = {}
+  for k, v in pairs(incoming) do
+    merged[k] = v
+  end
+  if incoming.tutorial ~= nil then
+    local mergedTutorial = TutorialState.merge_monotonic(
+      type(existing) == "table" and existing.tutorial or nil,
+      incoming.tutorial
+    )
+    merged.tutorial = mergedTutorial
+    if onMergedTutorial then
+      onMergedTutorial(mergedTutorial)
+    end
+  end
+  return merged
+end
+
 local function flush_record(self, storage, userId, record, player)
   if player and player.permLoadFailed then
     return false, "perm_load_failed"
@@ -210,16 +228,39 @@ local function flush_record(self, storage, userId, record, player)
   if not storage or not storage.save_perm then
     return false, "save_perm_unavailable"
   end
-  local ok, err = storage.save_perm(userId, record)
+  local savedTutorial = nil
+  local ok, err = storage.save_perm(userId, record, function(existing, incoming)
+    return merge_record_for_save(existing, incoming, function(mergedTutorial)
+      savedTutorial = mergedTutorial
+    end)
+  end)
   if ok then
+    local savedRecord = record
+    if savedTutorial then
+      savedRecord = merge_record_for_save(nil, record)
+      savedRecord.tutorial = TutorialState.copy(savedTutorial)
+    end
+    if player and savedTutorial then
+      local cur = player.tutorial
+      if cur and (cur.status ~= savedTutorial.status
+        or cur.step ~= savedTutorial.step
+        or cur.rewardClaimed ~= savedTutorial.rewardClaimed
+        or cur.guaranteeEnded ~= savedTutorial.guaranteeEnded) then
+        player.tutorial = TutorialState.copy(savedTutorial)
+        player._tutorialStorageMerged = true
+      end
+    end
     if player then
       local current = Economy.build_perm_record(player)
-      if records_equal(current, record) then
+      if savedTutorial then
+        current.tutorial = TutorialState.copy(savedTutorial)
+      end
+      if records_equal(current, savedRecord) then
         player.permDirty = false
         player.tutorialDirty = false
         self.pendingDirty[userId] = nil
       end
-    elseif self.pendingDirty[userId] and records_equal(self.pendingDirty[userId], record) then
+    elseif self.pendingDirty[userId] and records_equal(self.pendingDirty[userId], savedRecord) then
       self.pendingDirty[userId] = nil
     end
     return true, nil

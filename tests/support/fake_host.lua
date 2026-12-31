@@ -719,15 +719,22 @@ function FakeHost.new(opts)
     return permStorage[userId], true
   end
 
-  function storage.save_perm(userId, data)
-    permSaveCalls[#permSaveCalls + 1] = { userId = userId, data = data, time = clockNow }
+  function storage.save_perm(userId, data, mergeRecord)
+    local toWrite = data
+    if type(mergeRecord) == "function" then
+      toWrite = mergeRecord(permStorage[userId], data)
+      if toWrite == nil then
+        return false, "merge_aborted"
+      end
+    end
+    permSaveCalls[#permSaveCalls + 1] = { userId = userId, data = toWrite, time = clockNow }
     if savePermHandler then
-      local ok, err = savePermHandler(userId, data)
+      local ok, err = savePermHandler(userId, toWrite)
       if not ok then
         return false, err or "save_failed"
       end
     end
-    permStorage[userId] = data
+    permStorage[userId] = toWrite
     return true, nil
   end
 

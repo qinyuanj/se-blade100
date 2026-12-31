@@ -1499,6 +1499,12 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
       yieldChecked = true
       return rawSetAsync(ds, key, val)
     end
+    local rawUpdateAsync = driver.permDataStore.UpdateAsync
+    driver.permDataStore.UpdateAsync = function(ds, key, transform)
+      assert.is_true(coroutine.isyieldable(), "DataStore UpdateAsync 应在可挂起协程内调用")
+      yieldChecked = true
+      return rawUpdateAsync(ds, key, transform)
+    end
     local rawGetByUid = driver.add_player
     assert.is_function(rawGetByUid)
 

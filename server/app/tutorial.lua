@@ -1025,6 +1025,14 @@ end
 function Tutorial.step_tick(ctx, now)
   for _, player in pairs(ctx.players or {}) do
     if is_real_player(player) and player.tutorial then
+      if player._tutorialStorageMerged then
+        player._tutorialStorageMerged = nil
+        remove_owned_targets(ctx, player)
+        player._tutorialTargetStep = nil
+        player._tutorialSpawnedStep = nil
+        player._tutorialRecoveryCount = 0
+        Tutorial.notify(ctx, player, now, { event = "storage_merged" })
+      end
       local state = player.tutorial
       if TutorialState.is_active(state) then
         if player.state == Config.PLAYER_STATE.ALIVE then

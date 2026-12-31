@@ -1380,13 +1380,22 @@ local function create_host_internal(rawEnv)
     return nil, false, data
   end
 
-  function storage.save_perm(userId, data)
+  function storage.save_perm(userId, data, mergeRecord)
     local store = get_perm_store()
     if not store then
       return false, "DataStoreService unavailable"
     end
     local function write_store()
-      store:SetAsync(tostring(userId), data)
+      if type(mergeRecord) == "function" and store.UpdateAsync ~= nil then
+        local result = store:UpdateAsync(tostring(userId), function(current)
+          return mergeRecord(current, data)
+        end)
+        if result == nil then
+          error("perm UpdateAsync returned nil")
+        end
+      else
+        store:SetAsync(tostring(userId), data)
+      end
     end
     local okYieldable, yieldable = pcall(function()
       return coroutine ~= nil and coroutine.isyieldable ~= nil and coroutine.isyieldable()

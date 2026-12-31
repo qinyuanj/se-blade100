@@ -233,6 +233,13 @@ describe("blade100 Studio 清空永久存档 clear_perm_save", function()
       end
       return originalSetAsync(self, key, val)
     end
+    local originalUpdateAsync = drv.permDataStore.UpdateAsync
+    drv.permDataStore.UpdateAsync = function(self, key, transform)
+      if failWrites then
+        error("simulated write failure")
+      end
+      return originalUpdateAsync(self, key, transform)
+    end
 
     local started = drv.start_host({ aiEnabled = false })
     local player = drv.add_player("fail_user", "FailUser")
@@ -376,6 +383,13 @@ describe("blade100 Studio 清空永久存档 clear_perm_save", function()
       end
       return rawSet(self, key, val)
     end
+    local rawUpdate = drv.permDataStore.UpdateAsync
+    drv.permDataStore.UpdateAsync = function(self, key, transform)
+      if coroutine.isyieldable() ~= true then
+        error("Awaitable function must be called from a coroutine")
+      end
+      return rawUpdate(self, key, transform)
+    end
 
     local started = drv.start_host({ aiEnabled = false })
     local player = drv.add_player("live_buyer", "LiveBuyer")
@@ -422,6 +436,14 @@ describe("blade100 Studio 清空永久存档 clear_perm_save", function()
       end
       return rawSetAsync(self, key, val)
     end
+    local rawUpdateAsync = drv.permDataStore.UpdateAsync
+    drv.permDataStore.UpdateAsync = function(self, key, transform)
+      if not reentered then
+        reentered = true
+        drv.fire_goods_purchase(Config.GOODS_ID.PERM_CNT, 2, player)
+      end
+      return rawUpdateAsync(self, key, transform)
+    end
 
     local res = started.runtime:on_gm_command("race_user", { action = "clear_perm_save" }, true)
     assert.is_true(res.ok)
@@ -454,6 +476,14 @@ describe("blade100 Studio 清空永久存档 clear_perm_save", function()
         drv.tick(5)
       end
       return rawSetAsync(self, key, val)
+    end
+    local rawUpdateAsync = drv.permDataStore.UpdateAsync
+    drv.permDataStore.UpdateAsync = function(self, key, transform)
+      if not advanced then
+        advanced = true
+        drv.tick(5)
+      end
+      return rawUpdateAsync(self, key, transform)
     end
 
     local beforeServerTime = drv.now()
