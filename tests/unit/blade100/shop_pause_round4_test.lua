@@ -247,6 +247,36 @@ describe("issue-236 第四轮商城暂停持有与恢复", function()
     assert.is_false(h.fx.byName.panel_pauseLockBanner.Visible, "手动恢复后迟到旧暂停状态不得重挂画横幅")
   end)
 
+  it("手动恢复（空白或恢复按钮）先于官方三参数成交：只释放暂停不注销订单，普通强化仍发货且仅一次", function()
+    for _, mode in ipairs({ "button", "touch" }) do
+      local h = make_harness()
+      h.kill_hero()
+      h.click_card(GOODS_ID.PERM_CNT)
+      h.click_confirm()
+      assert.is_true(h.snapshot().respawnPaused)
+
+      if mode == "button" then
+        h.fx.byName.btn_cancelPause.OnClicked:Fire("hero")
+      else
+        h.fx.byName.panel_respawnShop.OnTouchBegan:Fire("hero")
+      end
+      h.pump()
+      assert.is_false(h.snapshot().respawnPaused, mode .. " 手动恢复后倒计时立即恢复")
+      assert.are.equal(0, h.snapshot().permStats.cnt)
+
+      local res = h.rt:on_purchase_completed("hero", GOODS_ID.PERM_CNT, 1)
+      assert.is_true(res.ok, mode .. " 手动恢复后官方回调仍须结算已付款订单: " .. tostring(res.reason))
+      h.pump()
+      assert.are.equal(1, h.snapshot().permStats.cnt)
+      assert.is_false(h.snapshot().respawnPaused, "已手动恢复的暂停不得被迟到成交重挂")
+
+      local replay = h.rt:on_purchase_completed("hero", GOODS_ID.PERM_CNT, 1)
+      assert.is_false(replay.ok, "订单结算后重复回调不得二次发货")
+      assert.are.equal(1, h.snapshot().permStats.cnt)
+      ClientInit.Destroy()
+    end
+  end)
+
   it("PAUSE_RESPAWN_TIMER 校验 lifeId，小于已应用 client_seq 的开启或关闭请求被拒", function()
     local h = make_harness()
     h.kill_hero()

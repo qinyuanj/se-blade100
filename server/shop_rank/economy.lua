@@ -1023,7 +1023,7 @@ function Economy:cancel_respawn_pause(player, now, payload)
     cancel_payment_records(player, payload.goodsId)
   else
     clear_detail_hold(player)
-    cancel_payment_records(player, nil)
+    deactivate_payment_records(player, nil)
   end
 
   local released = refresh_pause_timer(player, tNow, nil)

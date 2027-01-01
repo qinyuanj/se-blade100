@@ -247,4 +247,25 @@ describe("issue-236 三参数复活回调 FIFO 队列与阵亡代际", function(
     assert.are.equal(Config.RESPAWN_MODE.KEEP, after.deathSnapshot.respawnMode)
     assert.are.equal(Config.BASE_LEVEL + 5, after.stats.bladeLevel, "新命保级恢复新阵亡快照中的局内等级")
   end)
+
+  it("手动恢复先于三参数回调：不注销付费立即复活订单，回调仍复活且不二次结算", function()
+    local h = make_harness()
+    h.kill_hero()
+    h.click_coin()
+    assert.is_true(h.snapshot().respawnPaused)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, h.snapshot().state)
+
+    h.fx.byName.btn_cancelPause.OnClicked:Fire("hero")
+    h.pump()
+    assert.is_false(h.snapshot().respawnPaused, "恢复按钮立即释放倒计时")
+    assert.are.equal(Config.PLAYER_STATE.DEAD, h.snapshot().state)
+
+    local paid = h.complete(GOODS_ID.COIN_RESPAWN)
+    assert.is_true(paid.ok, "手动恢复后合法付费复活成交仍须生效: " .. tostring(paid.reason))
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, h.snapshot().state)
+
+    local replay = h.complete(GOODS_ID.COIN_RESPAWN)
+    assert.is_false(replay.ok, "无剩余 pending 的重复回调不得二次结算复活")
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, h.snapshot().state)
+  end)
 end)
