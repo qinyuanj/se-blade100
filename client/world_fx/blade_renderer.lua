@@ -24,8 +24,7 @@ local ATTR_OMEGA = ATTRS.OMEGA
 local ATTR_LEVEL = ATTRS.LEVEL
 local ATTR_BODY_RADIUS = ATTRS.BODY_RADIUS
 local ATTR_DISPLAY_NAME = ATTRS.DISPLAY_NAME
-local ATTR_HEALTH = ATTRS.HEALTH
-local ATTR_MAX_HEALTH = ATTRS.MAX_HEALTH
+local ATTR_HEALTH_RATIO = ATTRS.HEALTH_RATIO
 local ATTR_LIFE_ID = ATTRS.LIFE_ID
 local ATTR_SKILL_EXPAND_END = ATTRS.SKILL_EXPAND_END
 local STATE_ALIVE = Config.PLAYER_STATE.ALIVE
@@ -788,21 +787,13 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
       end
       local dRec = selectedDamaged[uid]
       if syncDamagedBar and dRec ~= nil and derived.flags.alive and not derived.flags.dead then
-        local hp = attrs and tonumber(attrs[ATTR_HEALTH]) or nil
-        local maxHp = attrs and tonumber(attrs[ATTR_MAX_HEALTH]) or nil
+        local ratio = attrs and tonumber(attrs[ATTR_HEALTH_RATIO]) or nil
         local opacity = compute_damaged_bar_opacity(dRec.lastHitAt, now)
-        if hp == nil or maxHp == nil or maxHp <= 0 then
-          if removeDamagedBar then
-            removeDamagedBar(uid)
-          end
-        elseif hp <= 0 or opacity <= 0.0 then
-          damagedBars[uid] = nil
+        if ratio == nil or ratio ~= ratio or ratio <= 0.0 or ratio > 1.0 or opacity <= 0.0 then
           if removeDamagedBar then
             removeDamagedBar(uid)
           end
         else
-          local ratio = hp / maxHp
-          if ratio < 0 then ratio = 0 elseif ratio > 1 then ratio = 1 end
           syncDamagedBar(uid, ratio, opacity)
         end
       end

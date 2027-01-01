@@ -18,9 +18,7 @@ local ATTR_DROP_ANCHOR = Config.ATTRS.DROP_ANCHOR
 local ATTR_STATE = Config.ATTRS.STATE
 local STATE_DEAD = Config.PLAYER_STATE.DEAD
 local ATTR_KEYS = Common.ATTR_KEYS
-local ATTR_HEALTH = Config.ATTRS.HEALTH
-local ATTR_MAX_HEALTH = Config.ATTRS.MAX_HEALTH
-local ATTR_HEALTH_VER = Config.ATTRS.HEALTH_VER
+local ATTR_HEALTH_RATIO = Config.ATTRS.HEALTH_RATIO
 local VIEW_DIST_SQ = Common.VIEW_DIST_SQ
 local EMPTY_ATTRS = Common.EMPTY_ATTRS
 
@@ -61,10 +59,6 @@ local function connect_signal_safe(sig, fn)
   return conn
 end
 
-local function is_health_attr_key(key)
-  return key == ATTR_HEALTH or key == ATTR_MAX_HEALTH or key == ATTR_HEALTH_VER
-end
-
 local function read_unit_attr_value(unit, key, getAttrFn)
   if getAttrFn then
     if type(unit) == "table" then
@@ -82,69 +76,14 @@ local function read_unit_attr_value(unit, key, getAttrFn)
   return safe_get_attr(unit, key)
 end
 
-local function commit_staged_health(attrs, healthState)
-  local verNum = tonumber(healthState.pendingVer)
-  if verNum == nil or verNum <= healthState.committedVer then
-    return false
-  end
-  if not healthState.hpSet or not healthState.maxSet then
-    return false
-  end
-  attrs[ATTR_HEALTH] = healthState.hp
-  attrs[ATTR_MAX_HEALTH] = healthState.maxHp
-  attrs[ATTR_HEALTH_VER] = verNum
-  healthState.committedVer = verNum
-  healthState.hpSet = false
-  healthState.maxSet = false
-  return true
-end
-
-local function stage_health_attr(unit, key, value, attrs, healthState, getAttrFn)
-  local resolved = value
-  if resolved == nil then
-    resolved = read_unit_attr_value(unit, key, getAttrFn)
-  end
-  if key == ATTR_HEALTH then
-    healthState.hp = resolved
-    healthState.hpSet = true
-  elseif key == ATTR_MAX_HEALTH then
-    healthState.maxHp = resolved
-    healthState.maxSet = true
-  else
-    local verNum = tonumber(resolved)
-    if verNum ~= nil and verNum > healthState.committedVer then
-      healthState.pendingVer = verNum
-    end
-  end
-  commit_staged_health(attrs, healthState)
-end
-
-local function sync_health_from_readback(unit, attrs, healthState, getAttrFn)
-  local ver = read_unit_attr_value(unit, ATTR_HEALTH_VER, getAttrFn)
-  local verNum = tonumber(ver)
-  if verNum ~= nil and verNum > healthState.committedVer then
-    healthState.pendingVer = verNum
-    healthState.hp = read_unit_attr_value(unit, ATTR_HEALTH, getAttrFn)
-    healthState.maxHp = read_unit_attr_value(unit, ATTR_MAX_HEALTH, getAttrFn)
-    healthState.hpSet = true
-    healthState.maxSet = true
-    commit_staged_health(attrs, healthState)
-  end
-end
-
-local function read_attrs_fast(unit, attrs, getAttrFn, healthState)
+local function read_attrs_fast(unit, attrs, getAttrFn)
   for i = 1, #ATTR_KEYS do
     local key = ATTR_KEYS[i]
-    if not is_health_attr_key(key) then
-      if getAttrFn then
-        attrs[key] = read_unit_attr_value(unit, key, getAttrFn)
-      else
-        attrs[key] = safe_get_attr(unit, key)
-      end
+    if getAttrFn then
+      attrs[key] = read_unit_attr_value(unit, key, getAttrFn)
+    else
+      attrs[key] = safe_get_attr(unit, key)
     end
-  end
-  if healthState then
-    sync_health_from_readback(unit, attrs, healthState, getAttrFn)
   end
 end
 
@@ -367,13 +306,12 @@ function WorldPort.create(ctx)
       if entry.eventDriven then
         return entry.attrs, entry.view
       end
-      read_attrs_fast(unit, entry.attrs, entry.getAttrFn, entry.healthState)
+      read_attrs_fast(unit, entry.attrs, entry.getAttrFn)
       return entry.attrs, entry.view
     end
 
     local attrs = {}
     local getAttrFn = safe_get(unit, "GetAttribute")
-    local healthState = { committedVer = -1, hpSet = false, maxSet = false }
     local eventDriven = false
     local getSigFn = safe_get(unit, "GetAttributeChangedSignal")
     if type(getSigFn) == "function" and ctx.is_dock_alive("unit_attr") then
@@ -387,9 +325,7 @@ function WorldPort.create(ctx)
           local okSig, sig = pcall(getSigFn, unit, key)
           if okSig and sig then
             local conn = connect_signal_safe(sig, function(newVal)
-                if is_health_attr_key(key) then
-                  stage_health_attr(unit, key, newVal, attrs, healthState, getAttrFn)
-                elseif newVal ~= nil then
+                if newVal ~= nil then
                   attrs[key] = newVal
                 elseif getAttrFn then
                   local okVal, val = pcall(getAttrFn, unit, key)
@@ -432,9 +368,7 @@ function WorldPort.create(ctx)
             local key = ATTR_KEYS[i]
             local val = allAttrs[key]
             if val ~= nil then
-              if not is_health_attr_key(key) then
-                attrs[key] = val
-              end
+              attrs[key] = val
               hitAny = true
             end
           end
@@ -446,21 +380,9 @@ function WorldPort.create(ctx)
       end
     end
     if not filledByBatch then
-      read_attrs_fast(unit, attrs, getAttrFn, healthState)
-    end
-    if healthState.committedVer < 0 then
-      local initVer = tonumber(read_unit_attr_value(unit, ATTR_HEALTH_VER, getAttrFn))
-      if initVer ~= nil then
-        healthState.pendingVer = initVer
-        healthState.hp = read_unit_attr_value(unit, ATTR_HEALTH, getAttrFn)
-        healthState.maxHp = read_unit_attr_value(unit, ATTR_MAX_HEALTH, getAttrFn)
-        healthState.hpSet = true
-        healthState.maxSet = true
-        commit_staged_health(attrs, healthState)
-      else
-        attrs[ATTR_HEALTH] = nil
-        attrs[ATTR_MAX_HEALTH] = nil
-      end
+      read_attrs_fast(unit, attrs, getAttrFn)
+    elseif attrs[ATTR_HEALTH_RATIO] == nil then
+      attrs[ATTR_HEALTH_RATIO] = read_unit_attr_value(unit, ATTR_HEALTH_RATIO, getAttrFn)
     end
 
     local view = make_readonly_attrs_view(attrs)
@@ -468,8 +390,6 @@ function WorldPort.create(ctx)
       attrs = attrs,
       view = view,
       eventDriven = eventDriven,
-      getAttrFn = getAttrFn,
-      healthState = healthState,
     }
     return attrs, view
   end

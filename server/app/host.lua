@@ -704,28 +704,11 @@ local function create_host_internal(rawEnv)
     local cache = ensure_char_cache(char)
     if attrs and char.SetAttribute then
       local cachedAttrs = cache.attrs
-      local healthVerKey = Config.ATTRS.HEALTH_VER
-      local healthKey = Config.ATTRS.HEALTH
-      local maxHealthKey = Config.ATTRS.MAX_HEALTH
       for k, v in pairs(attrs) do
-        if k ~= healthVerKey and k ~= healthKey and k ~= maxHealthKey and cachedAttrs[k] ~= v then
+        if cachedAttrs[k] ~= v then
           cachedAttrs[k] = v
           char:SetAttribute(k, v)
         end
-      end
-      -- SE 逐键复制顺序无保证：生命版本变化必须同拍全量重写 hp/max，版本号最后写入供客户端配对提交。
-      local healthVer = attrs[healthVerKey]
-      if healthVer ~= nil and cachedAttrs[healthVerKey] ~= healthVer then
-        if attrs[healthKey] ~= nil then
-          cachedAttrs[healthKey] = attrs[healthKey]
-          char:SetAttribute(healthKey, attrs[healthKey])
-        end
-        if attrs[maxHealthKey] ~= nil then
-          cachedAttrs[maxHealthKey] = attrs[maxHealthKey]
-          char:SetAttribute(maxHealthKey, attrs[maxHealthKey])
-        end
-        cachedAttrs[healthVerKey] = healthVer
-        char:SetAttribute(healthVerKey, healthVer)
       end
     end
     if controllerProps then

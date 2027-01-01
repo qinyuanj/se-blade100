@@ -281,17 +281,10 @@ local function make_harness(opts)
       return
     end
     char.pos = { x = src.x or 0, y = src.y or 2, z = src.z or 0 }
-    local healthVerKey = ATTRS.HEALTH_VER
     for k, v in pairs(src.attrs or {}) do
-      if k ~= healthVerKey and k ~= ATTRS.HEALTH and k ~= ATTRS.MAX_HEALTH and attrs[k] ~= v then
+      if attrs[k] ~= v then
         char:SetAttribute(k, v)
       end
-    end
-    local healthVer = src.attrs and src.attrs[healthVerKey]
-    if healthVer ~= nil and attrs[healthVerKey] ~= healthVer then
-      char:SetAttribute(ATTRS.HEALTH, src.attrs[ATTRS.HEALTH])
-      char:SetAttribute(ATTRS.MAX_HEALTH, src.attrs[ATTRS.MAX_HEALTH])
-      char:SetAttribute(healthVerKey, healthVer)
     end
     char.Controller.MaxHealth = (src.controller and src.controller.maxHealth) or char.Controller.MaxHealth
     -- 模拟真实引擎的 >=1 保底血量，血条不得读取这个值。
@@ -745,8 +738,7 @@ describe("Issue #239 对手受击血条与真实战斗生命", function()
     local life1Bar = harness.find_node(tChar, "DamagedBarFill")
     assert.is_not_nil(life1Bar)
     assert.are.equal(life1Ratio, harness.bar_ratio(life1Bar), 1e-6)
-    local life1HealthVer = tChar:GetAttribute(ATTRS.HEALTH_VER)
-    assert.is_not_nil(life1HealthVer, "服务端生命属性同步须携带 B_HealthVer 版本键")
+    assert.is_not_nil(tChar:GetAttribute(ATTRS.HEALTH_RATIO), "服务端生命属性同步须携带 B_HealthRatio 比例键")
     host:set_player_position("p1", 0.0, 2.0, 0.0)
     host:set_player_position("t1", 6.0, 2.0, 0.0)
     harness.frame()
@@ -799,13 +791,12 @@ describe("Issue #239 对手受击血条与真实战斗生命", function()
     assert.is_not_nil(bar)
     assert.are.equal(ratio2, harness.bar_ratio(bar), 1e-6)
 
-    -- 重放上一命受击广播与旧命 20% 属性（含旧版本号），当前命 80% 比例不得改变。
+    -- 重放上一命受击广播与旧命 hp/max 兼容属性，当前命 80% 比例（B_HealthRatio）不得改变。
     harness.fx_signal():Fire(oldHitEnvelope)
     harness.frame_after_sync(function()
       tChar:SetAttribute(ATTRS.HEALTH, life1Health)
       tChar:SetAttribute(ATTRS.MAX_HEALTH, life1MaxHealth)
-      tChar:SetAttribute(ATTRS.HEALTH_VER, life1HealthVer)
-      assert.are.equal(life1Health, tChar:GetAttribute(ATTRS.HEALTH))
+      assert.are.equal(life1Ratio, life1Health / life1MaxHealth, 1e-6)
     end)
     bar = harness.find_node(tChar, "DamagedBarFill")
     assert.is_not_nil(bar)
@@ -822,6 +813,7 @@ describe("Issue #239 对手受击血条与真实战斗生命", function()
       [ATTRS.LIFE_ID] = 1,
       [ATTRS.HEALTH] = 400,
       [ATTRS.MAX_HEALTH] = 500,
+      [ATTRS.HEALTH_RATIO] = 0.8,
     }
     local snap = { userId = "t1", x = 25.0, y = 2.0, z = 0.0, attrs = attrs }
     local syncCalls = {}
@@ -859,11 +851,13 @@ describe("Issue #239 对手受击血条与真实战斗生命", function()
     assert.are.equal(0.8, syncCalls[1].ratio, 1e-6)
 
     attrs[ATTRS.MAX_HEALTH] = 0
+    attrs[ATTRS.HEALTH_RATIO] = 0
     nowClock = 100.7
     renderer:on_frame()
     assert.is_true(removeCount >= 1, "当前命上限无效时应移除血条显示")
 
     attrs[ATTRS.MAX_HEALTH] = 500
+    attrs[ATTRS.HEALTH_RATIO] = 0.8
     nowClock = 100.8
     renderer:on_frame()
     assert.are.equal(2, #syncCalls, "属性恢复后应基于原受击计时直接恢复血条而不需再次受击")
@@ -898,7 +892,7 @@ describe("Issue #239 对手受击血条与真实战斗生命", function()
     harness = nil
   end)
 
-  it("硬2 血条比例只读当前命 B_Health/B_MaxHealth，缺失时隐藏保留计时且不兜底旧值", function()
+  it("硬2 血条比例只读当前命 B_HealthRatio，缺失时隐藏保留计时且不兜底旧值", function()
     harness = make_harness({ localUserId = "p1", startTime = 600.0, seed = 23920 })
     local host, rt = harness.host(), harness.rt()
     harness.join("p1", "本人")
@@ -911,31 +905,28 @@ describe("Issue #239 对手受击血条与真实战斗生命", function()
     harness.frame()
     assert.are.equal(1, harness.count_bars())
 
-    -- 当前命属性缺失/恢复作为新的原子批次（同时递增 B_HealthVer）下发；区别于无版本的旧命迟到注入。
-    local nextBatchVer = tonumber(tChar:GetAttribute(ATTRS.HEALTH_VER)) or 0
-    local function push_health_batch(hp, maxHp)
-      nextBatchVer = nextBatchVer + 1
+    local function push_health_ratio(hp, maxHp, ratio)
       tChar:SetAttribute(ATTRS.HEALTH, hp)
       tChar:SetAttribute(ATTRS.MAX_HEALTH, maxHp)
-      tChar:SetAttribute(ATTRS.HEALTH_VER, nextBatchVer)
+      tChar:SetAttribute(ATTRS.HEALTH_RATIO, ratio)
     end
     harness.frame_after_sync(function()
-      push_health_batch(nil, nil)
+      push_health_ratio(nil, nil, nil)
     end)
     assert.are.equal(0, harness.count_bars(), "两项生命属性缺失时血条暂时隐藏")
     harness.advance(0.5)
     harness.frame_after_sync(function()
-      push_health_batch(nil, nil)
+      push_health_ratio(nil, nil, nil)
     end)
     assert.are.equal(0, harness.count_bars(), "属性仍缺失时即使事件 hp/maxHp 仍在也不绘制")
 
     harness.frame_after_sync(function()
-      push_health_batch(250, nil)
+      push_health_ratio(250, nil, nil)
     end)
     assert.are.equal(0, harness.count_bars(), "仅生命存在、上限缺失时仍隐藏")
 
     harness.frame_after_sync(function()
-      push_health_batch(250, 1000)
+      push_health_ratio(250, 1000, 0.25)
     end)
     local bar = harness.find_node(tChar, "DamagedBarFill")
     assert.is_not_nil(bar, "3 秒保持窗口内属性恢复后血条应重新显示")
