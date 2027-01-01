@@ -335,7 +335,7 @@ describe("issue-243 刀阵扩张：眩晕延续、全碎/阵亡终止与冷却�
     local cdEnd = p.skillCooldowns[EXPAND_ID]
     CombatTestHelpers.gm_kill_self(rt, "p1")
 
-    local coinRes = rt:on_purchase_completed("p1", Config.GOODS_ID.COIN_RESPAWN, 1, "tx_243_coin")
+    local coinRes = CombatTestHelpers.purchase_respawn(rt, "p1", Config.GOODS_ID.COIN_RESPAWN, 1, "tx_243_coin")
     assert.is_true(coinRes.ok, "金币立即复活应成功: " .. tostring(coinRes and coinRes.reason))
     assert.are.equal(Config.PLAYER_STATE.ALIVE, p.state)
     local now1 = host.ports.clock.now()
@@ -354,7 +354,7 @@ describe("issue-243 刀阵扩张：眩晕延续、全碎/阵亡终止与冷却�
     assert.are.equal("cooldown", hudAfterProt.expandDisabledReason)
 
     CombatTestHelpers.gm_kill_self(rt, "p1")
-    local keepRes = rt:on_purchase_completed("p1", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_243_keep")
+    local keepRes = CombatTestHelpers.purchase_respawn(rt, "p1", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_243_keep")
     assert.is_true(keepRes.ok, "保级复活应成功: " .. tostring(keepRes and keepRes.reason))
     assert.are.equal(Config.PLAYER_STATE.ALIVE, p.state)
     local now2 = host.ports.clock.now()

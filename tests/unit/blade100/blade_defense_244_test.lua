@@ -240,9 +240,9 @@ describe("issue-244 收刀防御：发动条件、终止规则、复活继承与
 
     advance(host, rt, 1.5)
     txSeq = txSeq + 1
-    local coinRes = rt:on_purchase_completed("pCoin", Config.GOODS_ID.COIN_RESPAWN, 1, "tx_244_coin_" .. txSeq)
+    local coinRes = CombatTestHelpers.purchase_respawn(rt, "pCoin", Config.GOODS_ID.COIN_RESPAWN, 1, "tx_244_coin_" .. txSeq)
     assert.is_true(coinRes.ok, "立即复活失败: " .. tostring(coinRes and coinRes.reason))
-    local keepRes = rt:on_purchase_completed("pKeep", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_244_keep_" .. txSeq)
+    local keepRes = CombatTestHelpers.purchase_respawn(rt, "pKeep", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_244_keep_" .. txSeq)
     assert.is_true(keepRes.ok, "保级复活失败: " .. tostring(keepRes and keepRes.reason))
 
     for _, uid in ipairs({ "pCoin", "pKeep" }) do

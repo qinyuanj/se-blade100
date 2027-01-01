@@ -800,6 +800,19 @@ local function find_active_payment_record(player, goodsId, fifo)
   return nil
 end
 
+-- 校验购买记录所属的阵亡代际是否仍是当前快照（含 3s 宽限内免费复活保留的同一快照）。
+local function is_record_death_current(player, record)
+  local recSeq = record.deathSeq
+  if recSeq == nil then
+    return true
+  end
+  local snap = player.deathSnapshot
+  if snap and snap.deathSeq ~= nil then
+    return snap.deathSeq == recSeq
+  end
+  return player.deathSeq == recSeq
+end
+
 local function is_stale_client_seq(player, payload)
   local seq = payload and tonumber(payload.clientSeq) or nil
   return seq ~= nil and seq < (player.respawnPauseClientSeq or 0)
@@ -1132,32 +1145,49 @@ function Economy:process_purchase(player, userId, goodsId, count, txId, now)
     return { ok = false, reason = "perm_load_failed", goodsId = goodsId }, nil
   end
 
-  local recordIndex, record = find_active_payment_record(player, goodsId, false)
-  if item.category ~= "respawn" and recordIndex == nil and txId == nil and player.respawnPaymentLedgerUsed then
-    return { ok = false, reason = "unmatched_payment", goodsId = goodsId }, nil
+  if item.category == "respawn" then
+    -- 官方三参数回调无 txId：同款按发起先后 FIFO 消费最早 active 记录。
+    -- 无 pending（含本单已消费后的重复回调）一律不执行复活、保级恢复或清暂停。
+    local recIndex, rec = find_active_payment_record(player, goodsId, true)
+    if recIndex == nil or rec == nil then
+      return { ok = false, reason = "unmatched_payment", goodsId = goodsId }, {
+        sendRespawnState = true,
+      }
+    end
+    table.remove(player.respawnPaymentRecords, recIndex)
+    local respawnEffects = { sendRespawnState = true }
+    if not is_record_death_current(player, rec) then
+      -- 旧记录所属快照已被更新一次阵亡替换：只消费旧单，不动当前新快照与当前暂停，新单继续留在队列。
+      local prevGoodsId = player.respawnPaused and player.respawnPauseGoodsId or nil
+      local prevToken = player.respawnPaused and player.respawnPauseToken or nil
+      local released = refresh_pause_timer(player, tNow, nil)
+      if released then
+        respawnEffects.releasedGoodsId = prevGoodsId
+        respawnEffects.releasedPauseToken = prevToken
+      end
+      return { ok = false, reason = "stale_death_snapshot", goodsId = goodsId }, respawnEffects
+    end
+    local res, effects = apply_paid_respawn_purchase(player, item, txId, tNow)
+    effects = effects or {}
+    if effects.keepRecovery then
+      effects.keepRecoveryDeathSeq = rec.deathSeq
+    end
+    if res.ok then
+      effects.completedGoodsId = goodsId
+    end
+    return res, effects
   end
-  if item.category == "respawn" and record and record.lifeId ~= player.lifeId then
-    table.remove(player.respawnPaymentRecords, recordIndex)
-    return {
-      ok = false,
-      reason = "stale_life_payment",
-      goodsId = goodsId,
-    }, {
-      sendRespawnState = true,
-    }
+
+  local recordIndex, record = find_active_payment_record(player, goodsId, false)
+  if recordIndex == nil and txId == nil and player.respawnPaymentLedgerUsed then
+    return { ok = false, reason = "unmatched_payment", goodsId = goodsId }, nil
   end
 
   local res, effects
-  if item.category == "perm_stat" or item.category == "respawn_charm" then
-    if item.category == "perm_stat" then
-      res, effects = apply_perm_stat_purchase(self, player, item, qty, tNow)
-    else
-      res, effects = apply_respawn_charm_purchase(self, player, item, qty)
-    end
-  elseif item.category == "respawn" then
-    res, effects = apply_paid_respawn_purchase(player, item, txId, tNow)
+  if item.category == "perm_stat" then
+    res, effects = apply_perm_stat_purchase(self, player, item, qty, tNow)
   else
-    res = { ok = false, reason = "unsupported_goods", goodsId = goodsId }
+    res, effects = apply_respawn_charm_purchase(self, player, item, qty)
   end
   effects = effects or {}
 
@@ -1166,37 +1196,34 @@ function Economy:process_purchase(player, userId, goodsId, count, txId, now)
   end
   if res.ok and not (effects.respawn or effects.keepRecovery) then
     mark_tx_processed(self, txId)
-    effects.completedGoodsId = goodsId
   end
-  if res.ok and (effects.respawn or effects.keepRecovery) then
+  if res.ok then
     effects.completedGoodsId = goodsId
   end
 
-  if item.category ~= "respawn" then
-    local clearedDetail = false
-    if record ~= nil
-      and record.lifeId == player.lifeId
-      and player.respawnPauseDetailActive
-      and player.respawnPauseDetailGoodsId == goodsId
-      and player.respawnPauseDetailLifeId == player.lifeId
-    then
-      clear_detail_hold(player)
-      clearedDetail = true
-    end
-    deactivate_payment_records(player, goodsId, player.lifeId)
-    local prevGoodsId = player.respawnPaused and player.respawnPauseGoodsId or nil
-    local prevToken = player.respawnPaused and player.respawnPauseToken or nil
-    local released = refresh_pause_timer(player, tNow, nil)
-    player.respawnPauseStateSeq = (player.respawnPauseStateSeq or 0) + 1
-    if clearedDetail then
-      effects.closedDetailGoodsId = goodsId
-    end
-    if released then
-      effects.releasedGoodsId = prevGoodsId
-      effects.releasedPauseToken = prevToken
-    end
-    effects.sendRespawnState = true
+  local clearedDetail = false
+  if record ~= nil
+    and record.lifeId == player.lifeId
+    and player.respawnPauseDetailActive
+    and player.respawnPauseDetailGoodsId == goodsId
+    and player.respawnPauseDetailLifeId == player.lifeId
+  then
+    clear_detail_hold(player)
+    clearedDetail = true
   end
+  deactivate_payment_records(player, goodsId, player.lifeId)
+  local prevGoodsId = player.respawnPaused and player.respawnPauseGoodsId or nil
+  local prevToken = player.respawnPaused and player.respawnPauseToken or nil
+  local released = refresh_pause_timer(player, tNow, nil)
+  player.respawnPauseStateSeq = (player.respawnPauseStateSeq or 0) + 1
+  if clearedDetail then
+    effects.closedDetailGoodsId = goodsId
+  end
+  if released then
+    effects.releasedGoodsId = prevGoodsId
+    effects.releasedPauseToken = prevToken
+  end
+  effects.sendRespawnState = true
   return res, effects
 end
 

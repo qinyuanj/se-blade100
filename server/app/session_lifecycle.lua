@@ -629,7 +629,10 @@ function SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
   end
   if effects.keepRecovery then
     local snap = player.deathSnapshot
-    if not snap or player.state ~= Config.PLAYER_STATE.ALIVE then
+    if not snap
+      or player.state ~= Config.PLAYER_STATE.ALIVE
+      or (effects.keepRecoveryDeathSeq ~= nil and snap.deathSeq ~= nil and snap.deathSeq ~= effects.keepRecoveryDeathSeq)
+    then
       return { ok = false, reason = "not_dead", goodsId = res and res.goodsId or nil }
     end
     apply_keep_recovery(player, snap, now)

@@ -8,7 +8,7 @@ local Runtime = require("server.app.api").Runtime
 local respawnTxSeq = 0
 local function respawn_via_coin(rt, userId)
   respawnTxSeq = respawnTxSeq + 1
-  local res = rt:on_purchase_completed(
+  local res = CombatTestHelpers.purchase_respawn(rt,
     userId,
     Config.GOODS_ID.COIN_RESPAWN,
     1,

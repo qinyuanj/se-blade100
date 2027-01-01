@@ -285,7 +285,7 @@ describe("第三轮商城共享预算：分类型持有与官方三参数回调"
 
     local staleCoin = h.complete(GOODS_ID.COIN_RESPAWN)
     assert.is_false(staleCoin.ok)
-    assert.are.equal("stale_life_payment", staleCoin.reason)
+    assert.are.equal("stale_death_snapshot", staleCoin.reason)
     h.pump()
     assert.are.equal(Config.PLAYER_STATE.DEAD, h.snapshot().state)
     assert.are.equal(newDeathLife, h.snapshot().lifeId)

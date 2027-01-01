@@ -3,6 +3,7 @@ local Config = Kernel.Config
 local SpatialTopology = Kernel.SpatialTopology
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
+local CombatTestHelpers = require("tests.support.combat_test_helpers")
 local ClientInit = require("client.app.api").Bootstrap
 local RelayoutEnv = require("tests.support.relayout_test_env")
 
@@ -636,7 +637,7 @@ describe("blade100 新手教学专属冰块与一次性刀数强化 (#241 tutori
     assert.is_nil(find_tutorial_drop(rt, "pfree"))
 
     assert.is_true(rt:on_gm_command("pcoin", { action = "kill_self" }, true).ok)
-    local coinRes = rt:on_purchase_completed("pcoin", Config.GOODS_ID.COIN_RESPAWN, 1, "tx_coin_241")
+    local coinRes = CombatTestHelpers.purchase_respawn(rt, "pcoin", Config.GOODS_ID.COIN_RESPAWN, 1, "tx_coin_241")
     assert.is_true(coinRes.ok)
     local coinAlive = rt:get_player_snapshot("pcoin")
     assert.are.equal(Config.PLAYER_STATE.ALIVE, coinAlive.state)
@@ -647,7 +648,7 @@ describe("blade100 新手教学专属冰块与一次性刀数强化 (#241 tutori
     assert.is_nil(find_tutorial_drop(rt, "pcoin"))
 
     assert.is_true(rt:on_gm_command("pkeep", { action = "kill_self" }, true).ok)
-    local keepRes = rt:on_purchase_completed("pkeep", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_241")
+    local keepRes = CombatTestHelpers.purchase_respawn(rt, "pkeep", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_241")
     assert.is_true(keepRes.ok)
     local keepAlive = rt:get_player_snapshot("pkeep")
     assert.are.equal(Config.PLAYER_STATE.ALIVE, keepAlive.state)

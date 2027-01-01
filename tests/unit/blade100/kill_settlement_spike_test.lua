@@ -163,7 +163,7 @@ describe("blade100 击杀结算性能尖峰治理（掉落分帧物化与阵亡�
       x = -20.0, y = 2.0, z = 20.0, victimFixedPos = true,
     })
     assert.are.equal(Config.KILL_DROP_MATERIALIZE_PER_TICK, victim_drop_count(rt, "victim"))
-    local purchase = rt:on_purchase_completed("victim", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_1972")
+    local purchase = CombatTestHelpers.purchase_respawn(rt, "victim", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_1972")
     assert.is_true(purchase.ok)
     assert.are.equal(Config.PLAYER_STATE.ALIVE, rt:get_player_snapshot("victim").state)
     host:tick_frames(rt, 1, Config.FIXED_DT)

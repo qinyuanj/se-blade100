@@ -535,7 +535,7 @@ describe("Issue #238 本人横向血条与刀数变化反馈", function()
     assert.are.equal(UiStyle.STYLE.HUD_SELF_HEALTH_RED_COLOR.r, fill.Color.r, "阵亡空血须显示红色")
     assert.is_false(byName.panel_reforge.Visible, "阵亡后不得显示重铸倒计时")
 
-    local okRes = rt:on_purchase_completed("p1", Config.GOODS_ID.COIN_RESPAWN, 1, "tx_self_health_238")
+    local okRes = CombatTestHelpers.purchase_respawn(rt, "p1", Config.GOODS_ID.COIN_RESPAWN, 1, "tx_self_health_238")
     assert.is_true(okRes.ok, "付费复活须成功")
     host:tick_frames(rt, 1, DT)
     local pBack

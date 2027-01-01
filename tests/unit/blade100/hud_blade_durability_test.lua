@@ -432,7 +432,7 @@ describe("hud blade durability sync (#216)", function()
       for i = 1, pDead.bladeCount do
         assert.are.equal(0, pDead.blades[i], "dead payload blades all zero")
       end
-      local okRes = rt:on_purchase_completed("p1", goodsId, 1, "tx_hud_" .. modeIdx)
+      local okRes = CombatTestHelpers.purchase_respawn(rt, "p1", goodsId, 1, "tx_hud_" .. modeIdx)
       assert.is_true(okRes.ok, "paid respawn succeeds")
       host:tick_frames(rt, 1, DT)
       local pBack = push_hud_to_client(host, fx, "p1")
