@@ -406,6 +406,7 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     player.speedBoostEnd = 0.0
     player.invulnerableEnd = 0.0
     player.protectedEnd = 0.0
+    player.teleportProtectedEnd = 0.0
     recompute_stats(false, false)
     return { ok = true }
   elseif action == "clear_perm_save" then

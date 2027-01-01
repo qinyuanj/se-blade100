@@ -80,20 +80,12 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents, outDamageHits)
   local damaged = {}
   local deaths = {}
   local damageHits = outDamageHits or {}
-  for i = #damageHits, 1, -1 do
-    damageHits[i] = nil
-  end
-  local hitRecPool
   if outDamageHits then
-    hitRecPool = bodyState._hitRecPool
-    if not hitRecPool then
-      hitRecPool = {}
-      bodyState._hitRecPool = hitRecPool
-    end
+    damageHits.n = 0
   end
   local pairCount = pairsBuf and pairsBuf.count or 0
   if pairCount == 0 then
-    return damaged, deaths
+    return damaged, deaths, outDamageHits, 0
   end
 
   local pairsA = pairsBuf.a
@@ -228,13 +220,10 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents, outDamageHits)
     if actualDamage > 0 then
       damageHitCount = damageHitCount + 1
       local hitRec
-      if hitRecPool then
-        hitRec = hitRecPool[damageHitCount]
-        if not hitRec then
-          hitRec = {}
-          hitRecPool[damageHitCount] = hitRec
-        end
-      else
+      if outDamageHits then
+        hitRec = damageHits[damageHitCount]
+      end
+      if not hitRec then
         hitRec = {}
       end
       damageHits[damageHitCount] = hitRec
@@ -292,8 +281,8 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents, outDamageHits)
     end
   end
 
-  for i = #damageHits, damageHitCount + 1, -1 do
-    damageHits[i] = nil
+  if outDamageHits then
+    damageHits.n = damageHitCount
   end
   for i = 1, pendingCount do
     local entry = pending[i]
@@ -301,7 +290,7 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents, outDamageHits)
     entry.defSnap = nil
     pending[i] = nil
   end
-  return damaged, deaths, damageHits
+  return damaged, deaths, damageHits, damageHitCount
 end
 
 return BodyCombat

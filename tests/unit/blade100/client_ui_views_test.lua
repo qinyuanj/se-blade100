@@ -1700,6 +1700,62 @@ describe("blade100 client UiRespawnShopView runtime truth", function()
     view:Destroy()
   end)
 
+  it("减时卡与减时详情保留 0.5s 精度且同一格式化桶内多次 tick 零格式化并复用缓存字符串", function()
+    local _, view, hudStats = make_view_with_quote(nil)
+    view:OpenDetail(Config.GOODS_ID.RESPAWN_CHARM)
+    local baseRs = {
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 8.04,
+      respawnTotal = 10.0,
+      displaySeconds = 9,
+      respawnCount = 1,
+      permRespawnCharmCount = 1,
+      isPaused = false,
+      pauseRemain = 0.0,
+    }
+    view:UpdateRespawn(baseRs, hudStats)
+
+    local origFormat = string.format
+    local origTostring = tostring
+    local formatCalls, numToStringCalls = 0, 0
+    local function restore()
+      rawset(string, "format", origFormat)
+      _G.tostring = origTostring
+    end
+    rawset(string, "format", function(...)
+      formatCalls = formatCalls + 1
+      return origFormat(...)
+    end)
+    _G.tostring = function(v, ...)
+      if type(v) == "number" then
+        numToStringCalls = numToStringCalls + 1
+      end
+      return origTostring(v, ...)
+    end
+    local ok, err = pcall(function()
+      local sameBucket = { 8.04, 8.03, 8.02, 8.01 }
+      for i = 1, 12 do
+        local rs = setmetatable({ respawnRemain = sameBucket[(i % 4) + 1] }, { __index = baseRs })
+        view:UpdateRespawnTick(rs, hudStats)
+      end
+      assert.are.equal(0, formatCalls, "同一十分之一秒桶内不得重复 string.format")
+      assert.are.equal(0, numToStringCalls, "同一十分之一秒桶内不得重复 tostring")
+
+      formatCalls = 0
+      local crossRs = setmetatable({ respawnRemain = 7.94 }, { __index = baseRs })
+      view:UpdateRespawnTick(crossRs, hudStats)
+      assert.is_true(formatCalls <= 2, "跨桶只格式化前后两个时间值，实际 format=" .. tostring(formatCalls))
+    end)
+    restore()
+    if not ok then
+      error(err, 2)
+    end
+    local charmCard = view.nodes.shopCards[Config.GOODS_ID.RESPAWN_CHARM]
+    assert.matches("7%.9s", charmCard.totalLabel.Text)
+    view:Destroy()
+  end)
+
   it("复活按钮按 quote.currency 切换货币图标，无报价时隐藏图标并保持合法 URI 与标题居中", function()
     local env, view, hudStats, permStats = make_view_with_quote(function(goodsId)
       if goodsId == Config.GOODS_ID.COIN_RESPAWN then return { amount = 100, currency = "gold" } end

@@ -74,33 +74,74 @@ describe("评审修复 战斗结算与客户端热路径分配", function()
     assert.are.equal(firstCount, #hits1, "第二次结算不得截断第一次结果长度")
   end)
 
-  it("传入调用方 damageHitsOut 缓冲时复用外部容器并清空尾项", function()
+  it("传入调用方 damageHitsOut 缓冲时复用外部槽位对象并以 n 标记有效长度", function()
     local bodyState = BodyCombat.new_state()
     local _, sA = make_fighter("pA", 0.0, 40.0, 0.0)
     local pB, sB = make_fighter("pB", 2.0, 40.0, math.pi)
     local callerBuf = {}
     local now1 = 100.0
-    local _, _, hits1 = BodyCombat.step(bodyState, {
+    local _, _, hits1, count1 = BodyCombat.step(bodyState, {
       count = 1, a = { sA }, b = { sB }, distSq = { 4.0 },
     }, now1, nil, callerBuf)
     assert.is_true(rawequal(callerBuf, hits1), "传入外部缓冲时返回值应直接是该缓冲")
+    assert.is_true(count1 >= 1)
+    assert.are.equal(count1, callerBuf.n)
     assert.is_true(#callerBuf >= 1)
+    local slotOne = callerBuf[1]
 
     local now2 = now1 + Config.HIT_GUARD_DURATION + 0.1
     pB.stunEnd = now2 + 10.0
     pB.blades = { 0 }
-    local _, _, hits2 = BodyCombat.step(bodyState, {
+    local _, _, hits2, count2 = BodyCombat.step(bodyState, {
       count = 1, a = { sA }, b = { sB }, distSq = { 4.0 },
     }, now2, nil, callerBuf)
     assert.is_true(rawequal(callerBuf, hits2), "同一外部缓冲跨拍复用时返回同一表是调用方显式契约")
-    assert.are.equal(1, #hits2, "对方眩晕后只剩单向命中，旧命中尾项必须清掉")
-    assert.is_nil(hits2[2])
+    assert.are.equal(1, count2)
+    assert.are.equal(1, hits2.n, "对方眩晕后只剩单向命中，有效长度由 n 标记")
+    assert.is_true(rawequal(slotOne, hits2[1]), "复用外部数组自身槽位记录对象")
     assert.are.equal("pA", hits2[1].attackerId)
 
-    BodyCombat.step(bodyState, {
+    local _, _, hits3, count3 = BodyCombat.step(bodyState, {
       count = 0, a = {}, b = {}, distSq = {},
     }, now2 + 1, nil, callerBuf)
-    assert.are.equal(0, #callerBuf, "空拍也必须清空外部缓冲旧命中，避免残留上一拍记录")
+    assert.are.equal(0, count3)
+    assert.are.equal(0, hits3.n, "空拍有效长度清零且保留槽位容量")
+    assert.is_true(rawequal(slotOne, callerBuf[1]))
+    assert.is_nil(bodyState._hitRecPool, "外部数组路径不使用内部 _hitRecPool")
+  end)
+
+  it("先后传入两份不同外部 damageHits 数组时槽位对象不共享且首次结果不被改写", function()
+    local bodyState = BodyCombat.new_state()
+    local _, sA = make_fighter("pA", 0.0, 40.0, 0.0)
+    local _, sB = make_fighter("pB", 2.0, 40.0, math.pi)
+    local _, sC = make_fighter("pC", 20.0, 40.0, 0.0)
+    local _, sD = make_fighter("pD", 22.0, 40.0, math.pi)
+    local out1, out2 = {}, {}
+    local now1 = 100.0
+
+    local _, _, r1, n1 = BodyCombat.step(bodyState, {
+      count = 1, a = { sA }, b = { sB }, distSq = { 4.0 },
+    }, now1, nil, out1)
+    assert.is_true(rawequal(out1, r1))
+    assert.is_true(n1 >= 1)
+    assert.are.equal(n1, out1.n)
+    local rec1 = out1[1]
+    local attacker1, victim1, damage1 = rec1.attackerId, rec1.victimId, rec1.damage
+
+    local now2 = now1 + Config.HIT_GUARD_DURATION + 0.1
+    local _, _, r2, n2 = BodyCombat.step(bodyState, {
+      count = 1, a = { sC }, b = { sD }, distSq = { 4.0 },
+    }, now2, nil, out2)
+    assert.is_true(rawequal(out2, r2))
+    assert.is_true(n2 >= 1)
+    assert.is_false(rawequal(out2[1], out1[1]), "不同外部数组绝不共享记录对象")
+    assert.is_true(out2[1].attackerId == "pC" or out2[1].attackerId == "pD")
+
+    assert.are.equal(n1, out1.n)
+    assert.is_true(rawequal(rec1, out1[1]))
+    assert.are.equal(attacker1, out1[1].attackerId)
+    assert.are.equal(victim1, out1[1].victimId)
+    assert.are.equal(damage1, out1[1].damage)
   end)
 
   it("拾取预筛排除 AI 与已结束教学者，保留活跃教学与重学", function()

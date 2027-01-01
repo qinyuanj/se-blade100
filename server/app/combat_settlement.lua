@@ -529,8 +529,10 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
   end
 
   SyncBroadcast.sync_player(ctx, victim, now)
-  SyncBroadcast.send_hud(ctx, victim, now)
-  SyncBroadcast.send_respawn_state(ctx, victim, now)
+  if not (opts and opts.deadIds) then
+    SyncBroadcast.send_hud(ctx, victim, now)
+    SyncBroadcast.send_respawn_state(ctx, victim, now)
+  end
   if killer and killer ~= victim then
     SyncBroadcast.send_hud(ctx, killer, now)
   end
@@ -712,14 +714,16 @@ function CombatSettlement.step_pvp_combat(ctx, now, fxEvents, snapshots, snapByU
     damageHitsOut = {}
     ctx._pvpDamageHitsOut = damageHitsOut
   end
-  local clashChanged, damaged, deaths, damageHits =
+  local clashChanged, damaged, deaths, damageHits, damageHitCount =
     ctx.arena:step_pvp(snapshots, playerGrid, ctx.tick, now, fxEvents, damageHitsOut)
   if not clashChanged then
     return nil
   end
 
   if damageHits then
-    for _, hit in ipairs(damageHits) do
+    local hitCount = damageHitCount or #damageHits
+    for i = 1, hitCount do
+      local hit = damageHits[i]
       Tutorial.on_blade_damage(ctx, hit.attackerId, hit.victimId, hit.damage, now)
     end
   end
@@ -833,6 +837,13 @@ function CombatSettlement.step_pvp_combat(ctx, now, fxEvents, snapshots, snapByU
     SyncBroadcast.sync_leader_change(ctx, leaderChange, now)
     if (not leaderChange.changed) and deathOpts.leaderDied then
       SyncBroadcast.broadcast_leader_state(ctx, now, true)
+    end
+    for uid in pairs(deadIds) do
+      local player = ctx.players[uid]
+      if player and player.state == Config.PLAYER_STATE.DEAD then
+        SyncBroadcast.send_hud(ctx, player, now)
+        SyncBroadcast.send_respawn_state(ctx, player, now)
+      end
     end
   end
 

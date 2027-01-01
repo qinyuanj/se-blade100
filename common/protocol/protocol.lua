@@ -358,6 +358,7 @@ end
 
 function Protocol.build_hud_payload(playerState, now)
   local tNow = now or 0.0
+  playerState.uiStateSeq = (playerState.uiStateSeq or 0) + 1
   Stats.sync_effective_blade_length(playerState, tNow)
   local s = playerState.stats
   local perm = playerState.permStats or {}
@@ -396,6 +397,7 @@ function Protocol.build_hud_payload(playerState, now)
   return {
     kind = "hud_stats",
     serverTime = tNow,
+    stateSeq = playerState.uiStateSeq,
     lifeId = playerState.lifeId or 0,
     state = state,
     bladeLevel = s.bladeLevel,

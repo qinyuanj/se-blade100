@@ -2267,11 +2267,15 @@ local function refresh_charm_widgets(self, remain)
   self._charmTickBefore = beforeTenths
   self._charmTickAfter = afterTenths
   self._charmTickCapped = capped
+  local beforeUnit = format_wait_with_unit(beforeValue)
+  local afterUnit = format_wait_with_unit(afterValue)
+  self._charmTickBeforeText = beforeUnit
+  self._charmTickAfterText = afterUnit
 
   local card = self.nodes.shopCards and self.nodes.shopCards[GOODS_ID.RESPAWN_CHARM]
   local cardCache = self.cache.shop and self.cache.shop[GOODS_ID.RESPAWN_CHARM]
   if card and card.totalLabel and cardCache then
-    set_dirty(cardCache, "totalText", compute_change_text(meta, beforeValue, afterValue), card.totalLabel, "Text")
+    set_dirty(cardCache, "totalText", beforeUnit .. " → " .. afterUnit, card.totalLabel, "Text")
   end
   if self._detailGoodsId ~= GOODS_ID.RESPAWN_CHARM then
     return
@@ -2279,10 +2283,10 @@ local function refresh_charm_widgets(self, remain)
   if self._shopContext then
     self._shopContext.remain = beforeValue
   end
-  set_dirty(self.cache, "detailBeforeText", "购买前 复活等待 " .. format_wait_with_unit(beforeValue), self.nodes.detailBefore, "Text")
+  set_dirty(self.cache, "detailBeforeText", "购买前 复活等待 " .. beforeUnit, self.nodes.detailBefore, "Text")
   local afterText = capped
     and "购买后 MAX"
-    or ("购买后 复活等待 " .. format_wait_with_unit(afterValue))
+    or ("购买后 复活等待 " .. afterUnit)
   set_dirty(self.cache, "detailAfterText", afterText, self.nodes.detailAfter, "Text")
 end
 
@@ -2423,7 +2427,11 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     local rsTime = tonumber(rs.serverTime)
     local hudTime = tonumber(hud.serverTime)
     local hudKill = to_int(hud.killCount)
-    if rsTime and hudTime and hudTime > rsTime and hudKill > killCnt then
+    local hudSeq = tonumber(hud.stateSeq)
+    local rsSeq = tonumber(rs.stateSeq)
+    local isFreshHud = (rsTime and hudTime and hudTime >= rsTime)
+      or (hudSeq ~= nil and rsSeq ~= nil and hudSeq > rsSeq)
+    if isFreshHud and hudKill > killCnt then
       killCnt = hudKill
     end
   end
@@ -2602,6 +2610,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     refresh_detail(self, quotes[self._detailGoodsId])
   end
   self._charmTickBefore = nil
+  refresh_charm_widgets(self, remain)
 end
 
 return UiRespawnShopView

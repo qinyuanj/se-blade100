@@ -123,15 +123,14 @@ function Combat.step_pvp(combatState, snapshots, playerGrid, tick, now, fxEvents
   local neighborPairs = collect_neighbor_pairs(snapshots, playerGrid, now)
   if neighborPairs.count == 0 then
     if outDamageHits then
-      for i = #outDamageHits, 1, -1 do
-        outDamageHits[i] = nil
-      end
+      outDamageHits.n = 0
     end
-    return nil, nil, nil
+    return nil, nil, nil, outDamageHits, 0
   end
   local clashChanged = BladeClash.step(combatState.clash, neighborPairs, tick, now, fxEvents)
-  local damaged, deaths, damageHits = BodyCombat.step(combatState.body, neighborPairs, now, fxEvents, outDamageHits)
-  return clashChanged, damaged, deaths, damageHits
+  local damaged, deaths, damageHits, damageHitCount =
+    BodyCombat.step(combatState.body, neighborPairs, now, fxEvents, outDamageHits)
+  return clashChanged, damaged, deaths, damageHits, damageHitCount
 end
 
 return Combat

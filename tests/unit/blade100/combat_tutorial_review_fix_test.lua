@@ -294,6 +294,25 @@ describe("issue 236 评审修复：刀长成长与教学保护闭环", function(
     assert.is_near(duringTeleport.protectedEnd, afterSkip.protectedEnd, 1e-4)
   end)
 
+  it("S-2 GM 重置清保护后传送符保护来源同步清零且跳过教学不回写终点", function()
+    local host = FakeHost.new({ start_time = 830, seed = 23632 })
+    local rt = new_runtime(host)
+    assert.is_true(rt:on_player_join("p1", "GmResetProtect"))
+    CombatTestHelpers.gm_give_item(rt, "p1", Config.HELD_ITEM.TELEPORT)
+    local used = rt:on_intent("p1", { kind = Config.INTENT_KIND.USE_HELD_ITEM })
+    assert.is_true(used and used.used)
+    assert.is_true((rt.players.p1.teleportProtectedEnd or 0) > host.ports.clock.now())
+
+    CombatTestHelpers.gm_reset_stats(rt, "p1")
+    assert.are.equal(0.0, rt.players.p1.protectedEnd)
+    assert.are.equal(0.0, rt.players.p1.teleportProtectedEnd)
+
+    assert.is_true(rt:on_intent("p1", { kind = Config.INTENT_KIND.SKIP_TUTORIAL }).ok)
+    assert.are.equal(0.0, rt.players.p1.protectedEnd, "跳过教学不得把已清保护写回 protectedEnd")
+    local now = host.ports.clock.now()
+    assert.is_false(require("server.core.api").StateMatrix.is_protected(rt.players.p1, now))
+  end)
+
   it("高2 两条招式提示均已展示且无当前提示时本拍不读取全房坐标", function()
     local storage = {}
     for i = 1, 20 do
@@ -366,6 +385,81 @@ describe("issue 236 评审修复：刀长成长与教学保护闭环", function(
     Tutorial.step_tick(rt, host.ports.clock.now() + DT)
     world.get_player_xyz = rawGetXyz
     assert.is_true(reads <= 2, "当前提示有效即应直接返回，实际坐标读取次数=" .. tostring(reads))
+  end)
+
+  it("高2 旧提示失效当拍切换另一未展示提示只做一轮全房坐标读取", function()
+    local storage = {
+      p1 = {
+        version = 1, permStats = { cnt = 1 },
+        tutorial = { status = "skipped", step = "move", protectionRemain = 0 },
+      },
+    }
+    local uids = { "p1", "p2" }
+    for i = 1, 14 do
+      local uid = "filler" .. tostring(i)
+      uids[#uids + 1] = uid
+      storage[uid] = {
+        version = 1,
+        tutorial = {
+          status = "completed", step = "done", protectionRemain = 0,
+          hintExpandShown = true, hintDefenseShown = true,
+        },
+      }
+    end
+    local host = FakeHost.new({ start_time = 920, seed = 23618, perm_storage = storage })
+    local rt = new_runtime(host)
+    for _, uid in ipairs(uids) do
+      assert.is_true(rt:on_player_join(uid, "P_" .. uid))
+    end
+    CombatTestHelpers.gm_upgrade(rt, "p1", "cnt", 1)
+    CombatTestHelpers.skip_tutorial(rt, "p2")
+    CombatTestHelpers.wait_immunity_end(host, rt, uids)
+    for _, uid in ipairs(uids) do
+      local player = rt.players[uid]
+      player.invulnerableEnd = 0.0
+      player.protectedEnd = 0.0
+    end
+    rt.players.p2.tutorial.hintExpandShown = true
+    rt.players.p2.tutorial.hintDefenseShown = true
+    local farIndex = 0
+    for uid in pairs(rt.players) do
+      if uid ~= "p1" then
+        farIndex = farIndex + 1
+        host:set_player_position(uid, 500.0 + farIndex * 10.0, SPAWN_Y, 500.0)
+      end
+    end
+
+    host:set_player_position("p1", 0.0, SPAWN_Y, 0.0)
+    local reach = rt.players.p1.stats.bodyRadius + rt.players.p1.stats.baseBladeLength
+      + rt.players.p2.stats.bodyRadius
+    local expandDist = reach + Config.BLADE_EXPAND_BONUS_LENGTH * 0.5
+    host:set_player_position("p2", expandDist, SPAWN_Y, 0.0)
+    local firstNow = host.ports.clock.now()
+    Tutorial.step_tick(rt, firstNow)
+    assert.are.equal(TutorialState.SKILL_HINT.EXPAND, rt.players.p1._skillHint.kind)
+    assert.is_true(rt.players.p1.tutorial.hintExpandShown)
+    assert.is_false(rt.players.p1.tutorial.hintDefenseShown)
+
+    host:set_player_position("p2", reach * 0.5, SPAWN_Y, 0.0)
+    local world = host.ports.world
+    local rawGetXyz = world.get_player_xyz
+    local readsByUid = {}
+    world.get_player_xyz = function(uid)
+      readsByUid[uid] = (readsByUid[uid] or 0) + 1
+      return rawGetXyz(uid)
+    end
+    Tutorial.step_tick(rt, firstNow + DT)
+    world.get_player_xyz = rawGetXyz
+
+    local maxReads = 0
+    for _, count in pairs(readsByUid) do
+      if count > maxReads then
+        maxReads = count
+      end
+    end
+    assert.are.equal(1, maxReads, "旧提示失效当拍不得对同一玩家做第二轮全房坐标读取")
+    assert.are.equal(TutorialState.SKILL_HINT.DEFENSE, rt.players.p1._skillHint.kind)
+    assert.is_true(rt.players.p1.tutorial.hintDefenseShown)
   end)
 
   it("高4 教学标脏只记标记，离房或写档时才生成包含最新额度的快照", function()

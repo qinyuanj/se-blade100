@@ -154,6 +154,11 @@ local function is_stale_hud_stats(prev, nextPayload)
     if nextPayload.serverTime < prev.serverTime then
       return true
     end
+    if nextPayload.serverTime == prev.serverTime
+      and is_finite_number(nextPayload.stateSeq) and is_finite_number(prev.stateSeq)
+    then
+      return nextPayload.stateSeq < prev.stateSeq
+    end
     if nextPayload.serverTime == prev.serverTime and prev.state == Config.PLAYER_STATE.DEAD and nextPayload.state ~= Config.PLAYER_STATE.DEAD then
       return true
     end
@@ -921,6 +926,11 @@ function HudController:on_state_message(payload, charAttrs, now)
         return
       end
       if is_finite_number(payload.pauseClientSeq) and payload.pauseClientSeq < (d.pauseClientSeq or 0) then
+        return
+      end
+      if is_finite_number(payload.stateSeq) and is_finite_number(prevRs.stateSeq)
+        and payload.stateSeq < prevRs.stateSeq
+      then
         return
       end
     end

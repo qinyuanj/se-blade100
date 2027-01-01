@@ -893,33 +893,42 @@ local function step_skill_hint(ctx, player, now)
   local prevKind = type(prev) == "table" and prev.kind or nil
   local expandShown = state.hintExpandShown == true
   local defenseShown = state.hintDefenseShown == true
+  local prevKeepable = false
   if prevKind ~= nil then
     local prevSkillId = prevKind == TutorialState.SKILL_HINT.EXPAND
       and Config.BLADE_SKILL.EXPAND or Config.BLADE_SKILL.DEFENSE
     local prevShown = prevKind == TutorialState.SKILL_HINT.EXPAND and expandShown or defenseShown
-    if prevShown and can_show_skill_hint(player, prevSkillId, now) then
-      local wantExpand = prevKind == TutorialState.SKILL_HINT.EXPAND
-      local foundExpand, foundDefense = scan_skill_situations(ctx, player, now, wantExpand, not wantExpand)
-      local stillValid = wantExpand and foundExpand or foundDefense
-      if stillValid then
-        return
-      end
-    end
+    prevKeepable = prevShown and can_show_skill_hint(player, prevSkillId, now)
   end
 
   local needExpand = not expandShown
   local needDefense = not defenseShown
+  local canDiscover = has_blade_add_experience(player)
+  local allowExpand = canDiscover and needExpand and can_show_skill_hint(player, Config.BLADE_SKILL.EXPAND, now)
+  local allowDefense = canDiscover and needDefense and can_show_skill_hint(player, Config.BLADE_SKILL.DEFENSE, now)
+  local wantExpand = (prevKeepable and prevKind == TutorialState.SKILL_HINT.EXPAND) or allowExpand == true
+  local wantDefense = (prevKeepable and prevKind == TutorialState.SKILL_HINT.DEFENSE) or allowDefense == true
+
   local expandReady, defenseReady = false, false
-  if (needExpand or needDefense) and has_blade_add_experience(player) then
-    local allowExpand = needExpand and can_show_skill_hint(player, Config.BLADE_SKILL.EXPAND, now)
-    local allowDefense = needDefense and can_show_skill_hint(player, Config.BLADE_SKILL.DEFENSE, now)
-    expandReady, defenseReady = scan_skill_situations(ctx, player, now, allowExpand, allowDefense)
+  if wantExpand or wantDefense then
+    expandReady, defenseReady = scan_skill_situations(ctx, player, now, wantExpand, wantDefense)
+  end
+  if prevKeepable then
+    local stillValid
+    if prevKind == TutorialState.SKILL_HINT.EXPAND then
+      stillValid = expandReady
+    else
+      stillValid = defenseReady
+    end
+    if stillValid then
+      return
+    end
   end
 
   local nextKind = nil
-  if defenseReady and needDefense then
+  if defenseReady and allowDefense then
     nextKind = TutorialState.SKILL_HINT.DEFENSE
-  elseif expandReady and needExpand then
+  elseif expandReady and allowExpand then
     nextKind = TutorialState.SKILL_HINT.EXPAND
   end
   if nextKind == prevKind then
