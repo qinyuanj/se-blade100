@@ -449,6 +449,7 @@ function UiHudView:Step(now, dt)
   self._tutorial:step(now, dt)
   self._survival:step(now, dt, self.api)
   self._skill:step(now, self.api)
+  self._stats:step(now)
 end
 
 return UiHudView

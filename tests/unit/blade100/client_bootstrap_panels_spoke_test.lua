@@ -2299,6 +2299,52 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     adapter.destroy()
   end)
 
+  it("bootstrap 跟踪世界创建双招按钮时 TouchEnabled 只由统一入口写回一次", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local worldSvc = fx.env.game:GetService("World")
+    local origCreateUnit = worldSvc.CreateUnit
+    local touchWrites = {}
+    worldSvc.CreateUnit = function(selfSvc, className, desc)
+      local unit = origCreateUnit(selfSvc, className, desc)
+      if className == "EUIButton" and type(desc) == "table"
+        and (desc.Name == "btn_skillExpand" or desc.Name == "btn_skillDefense")
+      then
+        touchWrites[desc.Name] = 0
+        local name = desc.Name
+        local proxy
+        proxy = setmetatable({}, {
+          __index = function(_, k)
+            local v = unit[k]
+            if type(v) == "function" then
+              return function(selfArg, ...)
+                if selfArg == proxy then
+                  return v(unit, ...)
+                end
+                return v(selfArg, ...)
+              end
+            end
+            return v
+          end,
+          __newindex = function(_, k, v)
+            if k == "TouchEnabled" then
+              touchWrites[name] = touchWrites[name] + 1
+            end
+            unit[k] = v
+          end,
+        })
+        return proxy
+      end
+      return unit
+    end
+
+    ClientInit.start({ env = fx.env, isStudio = true })
+    assert.is_not_nil(touchWrites.btn_skillExpand)
+    assert.is_not_nil(touchWrites.btn_skillDefense)
+    assert.are.equal(1, touchWrites.btn_skillExpand, "btn_skillExpand 初始化 TouchEnabled 写入次数")
+    assert.are.equal(1, touchWrites.btn_skillDefense, "btn_skillDefense 初始化 TouchEnabled 写入次数")
+    ClientInit.Destroy()
+  end)
+
   it("RespawnHudMemo 截断阵亡等待期无关 hud_stats 重绘并精准响应商城消费字段", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
     local renderer = ClientInit.start({ env = fx.env, isStudio = true })

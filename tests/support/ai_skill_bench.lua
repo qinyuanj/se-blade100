@@ -235,7 +235,6 @@ function AiSkillBench.run_scene(skillsEnabled)
           snapByUid = snapByUid,
           atOffset = atOffset,
           aiState = {
-            skillsEnabled = true,
             pendingSkillId = EXPAND_ID,
             pendingSkillAt = now + atOffset,
             pendingSkillTargetUid = "micro_target",

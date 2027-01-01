@@ -664,6 +664,33 @@ function HudStatsSection:_resolve_quote(goodsId)
   return PriceDisplay.normalize_quote(quote)
 end
 
+function HudStatsSection:step(now)
+  local nowSec = tonumber(now)
+  if self._detailKey == nil or nowSec == nil then
+    return false
+  end
+  if self._detailQuoteAt ~= nil and (nowSec - self._detailQuoteAt) < 1.0 then
+    return false
+  end
+  self._detailQuoteAt = nowSec
+  local meta = find_meta(self._detailKey)
+  local priceHandle = self._detailPriceHandle
+  if not (meta and priceHandle) then
+    return false
+  end
+  local prevQuote = priceHandle.quote
+  local quote = (not self._detailCapped) and self:_resolve_quote(meta.goodsId) or nil
+  priceHandle:update(quote, STYLE.ICE_SNOW_TEXT_COLOR)
+  local nextQuote = priceHandle.quote
+  local changed = (prevQuote == nil) ~= (nextQuote == nil)
+    or (prevQuote ~= nil and nextQuote ~= nil
+      and (prevQuote.currency ~= nextQuote.currency or prevQuote.amount ~= nextQuote.amount))
+  if changed and self._layout then
+    self:_apply_detail_layout(self._layout, self._lastApi)
+  end
+  return changed
+end
+
 function HudStatsSection._detail_metrics(layout)
   local hud = layout.hud
   local scale = layout.scale
@@ -1024,20 +1051,7 @@ function HudStatsSection:update(hudStats, bladeLevel, bladeCount, hpMaxInt, api,
     if not detail_inputs_unchanged(self, hudStats, self._detailKey) then
       self:_refresh_detail(hudStats, api)
     else
-      if nowSec ~= nil and (self._detailQuoteAt == nil or nowSec - self._detailQuoteAt >= 1.0) then
-        self._detailQuoteAt = nowSec
-        local meta = find_meta(self._detailKey)
-        local priceHandle = self._detailPriceHandle
-        local prevQuote = priceHandle.quote
-        local quote = (meta and not self._detailCapped) and self:_resolve_quote(meta.goodsId) or nil
-        priceHandle:update(quote, STYLE.ICE_SNOW_TEXT_COLOR)
-        local nextQuote = priceHandle.quote
-        local changed = (prevQuote == nil) ~= (nextQuote == nil)
-          or (prevQuote and nextQuote and (prevQuote.currency ~= nextQuote.currency or prevQuote.amount ~= nextQuote.amount))
-        if changed and self._layout then
-          self:_apply_detail_layout(self._layout, api or self._lastApi)
-        end
-      end
+      self:step(nowSec)
     end
   end
 end

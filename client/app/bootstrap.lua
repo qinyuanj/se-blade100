@@ -70,7 +70,7 @@ end
 local function make_tracking_world(world, createdNodes)
   return {
     CreateUnit = function(_, className, desc)
-      local unit = EuiPrimitives.create_unit(world, className, desc)
+      local unit = world:CreateUnit(className, desc)
       if unit ~= nil then
         createdNodes[#createdNodes + 1] = unit
       end

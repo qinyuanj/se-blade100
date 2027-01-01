@@ -138,9 +138,6 @@ function HudSkillSection:_init_skill(spec, opts, layout)
     SwallowTouchEnabled = true,
     LocalZOrder         = 14,
   })
-  -- SE EUIButton 切 Disabled 会清空 TouchEnabled 且不自动还原，显式开启并配合 set_disabled 保持
-  btn.TouchEnabled = true
-  btn.SwallowTouchEnabled = true
 
   local mask = EuiPrimitives.create_unit(world, "EUIProgressTimer", {
     Parent       = btn,

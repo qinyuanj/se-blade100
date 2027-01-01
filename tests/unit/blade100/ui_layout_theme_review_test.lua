@@ -228,6 +228,36 @@ describe("issue 236 评审修复：画幅布局与主题配色", function()
     assert.are.equal("137", fx.byName.label_statDetailPriceAmount.Text)
   end)
 
+  it("属性详情打开后闲置不调 UpdateHud 仅泵帧 tick 也在报价变化 1 秒后刷新金额", function()
+    local price = 100
+    local fx = RelayoutEnv.make_relayout_env({
+      sw = 1920,
+      sh = 1080,
+      localUserId = "p1",
+      commodityService = {
+        GetGoodsInfo = function()
+          return { Price = { [RelayoutEnv.CURRENCY_TYPE.GOLD] = price } }
+        end,
+      },
+    })
+    local client = ClientInit.Init({ env = fx.env })
+    local hudView = client.views.hud
+    hudView:UpdateHud({ permStats = { len = 2 }, runStats = {} }, nil, 100.0)
+    fx.byName.btn_statPlus_len.OnClicked:Fire("p1")
+    assert.is_true(fx.byName.panel_statDetail.Visible)
+    assert.are.equal("100", fx.byName.label_statDetailPriceAmount.Text)
+
+    price = 158
+    fx.set_time(100.5)
+    fx.frameSignal:Fire(0.5)
+    assert.are.equal("100", fx.byName.label_statDetailPriceAmount.Text, "未达 1 秒桶不刷新")
+
+    fx.set_time(101.2)
+    fx.frameSignal:Fire(0.7)
+    assert.are.equal("158", fx.byName.label_statDetailPriceAmount.Text, "帧 tick 达 1 秒刷新报价")
+    ClientInit.Destroy()
+  end)
+
   it("M-5 与 高6 Q/R 键标深底白字深描边且冷却整秒未变不重复 tostring", function()
     local fx = RelayoutEnv.make_relayout_env({ sw = 1920, sh = 1080, localUserId = "p1" })
     local client = ClientInit.Init({ env = fx.env })
@@ -345,5 +375,57 @@ describe("issue 236 评审修复：画幅布局与主题配色", function()
     local glossary = read_doc("GLOSSARY.md")
     assert.is_true(adr2:find("按存档适用步骤起步", 1, true) ~= nil, "ADR-0002 重学起点按存档适用步骤")
     assert.is_true(glossary:find("按存档适用步骤起步", 1, true) ~= nil, "GLOSSARY 重学起点按存档适用步骤")
+  end)
+
+  it("商城面板与详情及取消确认按钮全画幅对左上帽区包络与左右原生栏零重叠", function()
+    local fx = RelayoutEnv.make_relayout_env({
+      sw = 1920,
+      sh = 1080,
+      localUserId = "p1",
+      syncCameraOnResize = true,
+    })
+    local client = ClientInit.Init({ env = fx.env })
+    local respawnView = client.views.respawn
+    respawnView:UpdateRespawn({
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 10.0,
+      respawnTotal = 16.0,
+      displaySeconds = 10,
+      respawnCount = 0,
+      permRespawnCharmCount = 0,
+      permStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+    }, nil)
+    respawnView:OpenDetail(GOODS_ID.PERM_CNT)
+
+    for _, vp in ipairs(VIEWPORTS) do
+      fx.set_device_resolution(vp[1], vp[2])
+      fx.frameSignal:Fire()
+      local sw, sh = vp[1], vp[2]
+      local layout = UiLayout.Compute(sw, sh)
+      local coreScale = math.min(sh / 1080, sw / 1920, 1.0)
+      local measuredHat = {
+        x1 = 264 * coreScale,
+        x2 = 351 * coreScale,
+        y1 = sh - 159 * coreScale,
+        y2 = sh - 70 * coreScale,
+      }
+      local names = {
+        "panel_respawnShop", "panel_shopGoodsDetail",
+        "btn_cancelPause", "btn_shopDetailConfirm", "btn_shopDetailCancel",
+      }
+      for _, nodeName in ipairs(names) do
+        local node = fx.byName[nodeName]
+        assert.is_not_nil(node, vp[3] .. " 节点存在 " .. nodeName)
+        local rect = compute_screen_rect(node, fx.rootNode)
+        assert.are.equal(0.0, overlap_area(rect, layout.zones.topLeftHat), vp[3] .. " " .. nodeName .. " vs topLeftHat")
+        assert.are.equal(0.0, overlap_area(rect, measuredHat), vp[3] .. " " .. nodeName .. " vs 实测帽图标")
+        assert.are.equal(0.0, overlap_area(rect, layout.zones.leftSysRail), vp[3] .. " " .. nodeName .. " vs leftSysRail")
+        assert.are.equal(0.0, overlap_area(rect, layout.zones.rightSysRail), vp[3] .. " " .. nodeName .. " vs rightSysRail")
+        assert.is_true(rect.x1 >= -0.01 and rect.y1 >= -0.01 and rect.x2 <= sw + 0.01 and rect.y2 <= sh + 0.01,
+          vp[3] .. " " .. nodeName .. " 不超出屏幕边界")
+        assert.is_true(rect.w > 16 and rect.h > 8, vp[3] .. " " .. nodeName .. " 按钮/面板尺寸不挤爆")
+      end
+    end
   end)
 end)
