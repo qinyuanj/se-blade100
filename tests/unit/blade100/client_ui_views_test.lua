@@ -1153,7 +1153,7 @@ describe("blade100 client UiRespawnShopView", function()
     assert.are.equal(1, cancelCount)
 
     env.byName.panel_pauseLockBanner.OnClicked:Fire("p1")
-    assert.are.equal(2, cancelCount)
+    assert.are.equal(1, cancelCount, "同一段暂停在收到恢复回包前重复触摸或点击横幅不重复发取消")
 
     view:UpdateRespawn(rsUnpaused, hudStats)
     local rsPaused2 = {
@@ -1172,6 +1172,11 @@ describe("blade100 client UiRespawnShopView", function()
     view:UpdateRespawn(rsPaused2, hudStats)
     env.byName.scrim_respawn.OnTouchBegan:Fire("p1")
     env.byName.panel_respawnShop.OnTouchBegan:Fire("p1")
+    assert.are.equal(2, cancelCount)
+
+    view:UpdateRespawn(rsUnpaused, hudStats)
+    view:UpdateRespawn(rsPaused2, hudStats)
+    env.byName.btn_cancelPause.OnClicked:Fire("p1")
     assert.are.equal(3, cancelCount)
 
     local panel = env.byName.panel_respawnShop

@@ -296,6 +296,7 @@ end
 local function reset_pause_holds(d)
   d.detailGoodsId = nil
   clear_payment_goods(d)
+  d.manualPauseResumed = false
   d.pauseHolds.detail = false
   d.pauseRequested = false
   d.pauseLockedOut = false
@@ -313,7 +314,7 @@ local function next_pause_client_seq(d)
   return d.pauseClientSeq
 end
 
-local function send_detail_hold_sync(d)
+local function send_detail_hold_sync(d, prevGoodsId)
   if not is_dead_visible(d) then
     return false
   end
@@ -321,6 +322,7 @@ local function send_detail_hold_sync(d)
     kind = Config.INTENT_KIND.SYNC_SHOP_HOLDS,
     detailOpen = d.detailGoodsId ~= nil,
     detailGoodsId = d.detailGoodsId,
+    prevGoodsId = prevGoodsId,
     lifeId = d.respawnState and d.respawnState.lifeId or nil,
     clientSeq = next_pause_client_seq(d),
   })
@@ -337,7 +339,7 @@ local function send_payment_hold_add(d, goodsId)
 end
 
 local function ensure_pause_for_holds(d, goodsId, holdType)
-  if not has_pause_hold(d) or d.pauseLockedOut or d.pauseRequested or not is_dead_visible(d) then
+  if not has_pause_hold(d) or d.pauseLockedOut or d.pauseRequested or d.manualPauseResumed or not is_dead_visible(d) then
     return false
   end
   emit_send_intent(d.host, {
@@ -375,6 +377,7 @@ local function apply_pause_acknowledgement(d, nextRs, wasDeadVisible)
   if not wasDeadVisible then
     d.detailGoodsId = nil
     clear_payment_goods(d)
+    d.manualPauseResumed = false
     d.pauseLockedOut = nextRs.respawnPauseExhausted == true
     d.pauseRequested = nextRs.isPaused == true
     d.pauseGoodsId = nextRs.pauseGoodsId
@@ -394,6 +397,9 @@ local function apply_pause_acknowledgement(d, nextRs, wasDeadVisible)
     return
   end
 
+  if d.manualPauseResumed and nextRs.isPaused == true then
+    nextRs.isPaused = false
+  end
   d.pauseRequested = nextRs.isPaused == true
   d.pauseToken = nextRs.isPaused and nextRs.pauseToken or nil
   if nextRs.isPaused then
@@ -759,6 +765,7 @@ function HudController.new(port)
     pauseHolds = { detail = false, payment = false },
     detailGoodsId = nil,
     paymentGoods = {},
+    manualPauseResumed = false,
     pauseRequested = false,
     pauseLockedOut = false,
     pauseClientSeq = 0,
@@ -1105,6 +1112,7 @@ function HudController:request_buy_shop_item(goodsId)
     return false, "purchase_debounce"
   end
 
+  d.manualPauseResumed = false
   if is_dead_visible(d) and not d.pauseLockedOut then
     d.paymentGoods[goodsId] = true
     d.pauseHolds.payment = true
@@ -1134,10 +1142,17 @@ end
 function HudController:on_detail_goods_changed(goodsId)
   local d = get_internal(self)
   if goodsId ~= nil then
+    local prevGoodsId = d.detailGoodsId
+    d.manualPauseResumed = false
     d.detailGoodsId = goodsId
+    if prevGoodsId ~= nil and prevGoodsId ~= goodsId and d.paymentGoods then
+      d.paymentGoods[prevGoodsId] = nil
+    end
     sync_pause_hold_flags(d)
-    if not ensure_pause_for_holds(d, goodsId, "detail") and d.pauseRequested then
-      send_detail_hold_sync(d)
+    if not ensure_pause_for_holds(d, goodsId, "detail")
+      and (d.pauseRequested or (prevGoodsId ~= nil and prevGoodsId ~= goodsId))
+    then
+      send_detail_hold_sync(d, prevGoodsId ~= goodsId and prevGoodsId or nil)
     end
     return true
   end
@@ -1166,12 +1181,13 @@ end
 function HudController:cancel_paid_respawn()
   local d = get_internal(self)
   local hadActivity = has_pause_hold(d) or d.pauseRequested
+  d.manualPauseResumed = true
   d.pauseHolds.detail = false
   d.pauseHolds.payment = false
   d.detailGoodsId = nil
   clear_payment_goods(d)
   d.lastPromptByGoods = {}
-  if hadActivity and is_dead_visible(d) then
+  if (hadActivity or is_dead_visible(d)) and is_dead_visible(d) then
     emit_send_intent(d.host, {
       kind = Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE,
       holdType = "all",

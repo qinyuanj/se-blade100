@@ -1004,32 +1004,19 @@ local function refresh_detail_cancel_label(self)
   end
 end
 
-local function try_cancel_pause(self, isExplicit)
-  if not is_pause_active(self) then
+-- 面板空白、恢复按钮与横幅点击统一走手动恢复：关闭详情并清当前全部持有，
+-- 同时记录本段手动恢复标记，避免迟到回包或后续帧把暂停立即重挂回来。
+local function manual_resume_pause(self)
+  if self._manualPauseResumed or (not is_pause_active(self) and not self:IsDetailOpen()) then
     return
   end
-  if isExplicit then
-    self._paymentPromptActive = false
-    self._purchasePromptGoodsId = nil
-    self:CloseDetail()
-  elseif self:IsDetailOpen() then
-    if not self._paymentPromptActive or self._autoCancelSent then
-      return
-    end
-    self._autoCancelSent = true
-    self._paymentPromptActive = false
-    self._purchasePromptGoodsId = nil
-    self:CloseDetail()
-  else
-    if self._autoCancelSent then
-      return
-    end
-    self._autoCancelSent = true
-    self._paymentPromptActive = false
-  end
+  self._manualPauseResumed = true
+  self._paymentPromptActive = false
+  self._purchasePromptGoodsId = nil
   if self.ctx and self.ctx.onCancelPause then
     self.ctx.onCancelPause()
   end
+  self:CloseDetail()
   refresh_detail_cancel_label(self)
 end
 
@@ -1106,6 +1093,9 @@ local function set_detail_goods(self, goodsId, skipNotify)
   if prev ~= goodsId then
     self._paymentPromptActive = false
     self._purchasePromptGoodsId = nil
+    if goodsId ~= nil then
+      self._manualPauseResumed = false
+    end
     local cb = self.ctx and self.ctx.onDetailGoodsChanged
     if not skipNotify and type(cb) == "function" then
       pcall(cb, goodsId)
@@ -1197,7 +1187,7 @@ local function build_view(self, ctx)
   -- SE 引擎原生商品购买弹窗无取消回调：玩家关闭弹窗后点面板空白或恢复按钮解除支付暂停。
   -- 暗幕 scrim 已关闭 TouchEnabled，不绑定触摸回调，避免吞两侧原生栏热区。
   bind_conn(self.conns, panel.OnTouchBegan, function()
-    try_cancel_pause(self, false)
+    manual_resume_pause(self)
   end)
 
   local leftPanel = EuiPrimitives.create_unit(world, "EUIImage", {
@@ -1357,7 +1347,7 @@ local function build_view(self, ctx)
     LocalZOrder         = 5,
   })
   bind_conn(self.conns, pauseBanner.OnClicked, function()
-    try_cancel_pause(self, true)
+    manual_resume_pause(self)
   end)
   local pauseInner = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = pauseBanner,
@@ -1410,11 +1400,7 @@ local function build_view(self, ctx)
     textColor     = STYLE.RESPAWN_CTA_BLUE_TXT_COLOR,
     fontSize      = m.fsPause,
     onClick       = function()
-      self._paymentPromptActive = false
-      self:CloseDetail()
-      if self.ctx and self.ctx.onCancelPause then
-        self.ctx.onCancelPause()
-      end
+      manual_resume_pause(self)
     end,
   }, api)
   append_conns(self.conns, cancelHandle.conns)
@@ -1818,7 +1804,7 @@ local function build_view(self, ctx)
     LocalZOrder         = 30,
   })
   bind_conn(self.conns, detailPanel.OnTouchBegan, function()
-    try_cancel_pause(self, false)
+    manual_resume_pause(self)
   end)
   local detailBg = UiStyle.CreateImage(world, {
     parent       = detailPanel,
@@ -1997,7 +1983,7 @@ local function build_view(self, ctx)
     zOrder        = 3,
     onClick       = function()
       if self._paymentPromptActive then
-        try_cancel_pause(self, true)
+        manual_resume_pause(self)
       else
         self:CloseDetail()
       end
@@ -2102,6 +2088,7 @@ function UiRespawnShopView:ConfirmDetailPurchase()
     return false
   end
   if accepted ~= false then
+    self._manualPauseResumed = false
     self._paymentPromptActive = true
     self._purchasePromptGoodsId = goodsId
     refresh_detail_cancel_label(self)
@@ -2144,10 +2131,8 @@ function UiRespawnShopView:Destroy()
   self._lastRespawnState = nil
   self._frozenPreDeathKillStreak = nil
   self._frozenPreDeathKillStreakKey = nil
-  self._autoCancelSent = nil
+  self._manualPauseResumed = nil
   self._paymentPromptActive = nil
-  self._lastIsPaused = nil
-  self._lastPauseRemain = nil
   self._detailGoodsId = nil
   self._purchasePromptGoodsId = nil
   self._purchaseBaselineCharms = nil
@@ -2269,8 +2254,6 @@ local function refresh_charm_widgets(self, remain)
   self._charmTickCapped = capped
   local beforeUnit = format_wait_with_unit(beforeValue)
   local afterUnit = format_wait_with_unit(afterValue)
-  self._charmTickBeforeText = beforeUnit
-  self._charmTickAfterText = afterUnit
 
   local card = self.nodes.shopCards and self.nodes.shopCards[GOODS_ID.RESPAWN_CHARM]
   local cardCache = self.cache.shop and self.cache.shop[GOODS_ID.RESPAWN_CHARM]
@@ -2322,12 +2305,10 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
 
   if not rs then
     self._paymentPromptActive = false
+    self._manualPauseResumed = false
     set_detail_goods(self, nil)
     self._frozenPreDeathKillStreak = nil
     self._frozenPreDeathKillStreakKey = nil
-    self._autoCancelSent = false
-    self._lastIsPaused = false
-    self._lastPauseRemain = 0.0
     set_dirty(cache, "visible", false, nodes.mask, "Visible")
     set_dirty(cache, "isPaused", false, nodes.pauseBanner, "Visible")
     set_dirty(cache, "pauseBannerTouch", false, nodes.pauseBanner, "TouchEnabled")
@@ -2338,12 +2319,10 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   set_dirty(cache, "visible", isVisible, nodes.mask, "Visible")
   if not isVisible then
     self._paymentPromptActive = false
+    self._manualPauseResumed = false
     set_detail_goods(self, nil)
     self._frozenPreDeathKillStreak = nil
     self._frozenPreDeathKillStreakKey = nil
-    self._autoCancelSent = false
-    self._lastIsPaused = false
-    self._lastPauseRemain = 0.0
     set_dirty(cache, "isPaused", false, nodes.pauseBanner, "Visible")
     set_dirty(cache, "pauseBannerTouch", false, nodes.pauseBanner, "TouchEnabled")
     return
@@ -2354,20 +2333,14 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   local respawnCount = to_int(rs.respawnCount)
   local charms = to_int(clamp(tonumber(rs.permRespawnCharmCount) or 0, 0, Config.MAX_RESPAWN_CHARMS))
   local isPaused = (rs.isPaused == true)
-  local pauseRemain = math.max(0.0, tonumber(rs.pauseRemain) or 0.0)
   if not isPaused then
     self._paymentPromptActive = false
+    self._manualPauseResumed = false
   end
-  if (not isPaused)
-    or (not self._lastIsPaused)
-    or (pauseRemain > (self._lastPauseRemain or 0.0) + 0.05) then
-    self._autoCancelSent = false
-  end
-  self._lastIsPaused = isPaused
-  self._lastPauseRemain = pauseRemain
   local isDead = (rs.state == nil) or (rs.state == Config.PLAYER_STATE.DEAD)
   if not isDead then
     self._paymentPromptActive = false
+    self._manualPauseResumed = false
     set_detail_goods(self, nil)
   end
   if rs.closedDetailGoodsId ~= nil and rs.closedDetailGoodsId == self._detailGoodsId then
@@ -2429,8 +2402,13 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     local hudKill = to_int(hud.killCount)
     local hudSeq = tonumber(hud.stateSeq)
     local rsSeq = tonumber(rs.stateSeq)
-    local isFreshHud = (rsTime and hudTime and hudTime >= rsTime)
-      or (hudSeq ~= nil and rsSeq ~= nil and hudSeq > rsSeq)
+    local isFreshHud
+    if rsTime ~= nil and hudTime ~= nil then
+      isFreshHud = (hudTime > rsTime)
+        or (hudTime == rsTime and hudSeq ~= nil and rsSeq ~= nil and hudSeq > rsSeq)
+    else
+      isFreshHud = (hudSeq ~= nil and rsSeq ~= nil and hudSeq > rsSeq)
+    end
     if isFreshHud and hudKill > killCnt then
       killCnt = hudKill
     end

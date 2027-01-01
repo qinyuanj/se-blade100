@@ -125,7 +125,7 @@ describe("第三轮商城共享预算：分类型持有与官方三参数回调"
     local pauseEndB = h.snapshot().respawnPauseEnd
     assert.is_true(h.snapshot().respawnPaused)
 
-    local lateA = h.complete(GOODS_ID.PERM_CNT)
+    local lateA = h.rt:on_purchase_completed("hero", GOODS_ID.PERM_CNT, 1, "tx-r3-late-a-after-cancel")
     assert.is_true(lateA.ok, tostring(lateA.reason))
     h.pump()
     assert.are.equal(1, h.snapshot().permStats.cnt, "已实际成交的 A 仍发货")
@@ -136,8 +136,8 @@ describe("第三轮商城共享预算：分类型持有与官方三参数回调"
     assert.are.equal(GOODS_ID.PERM_LEN, h.view:GetDetailGoodsId())
     assert.is_true(h.fx.byName.panel_pauseLockBanner.Visible)
 
-    local replayA = h.complete(GOODS_ID.PERM_CNT)
-    assert.is_false(replayA.ok, "pending 记录消费一次后无 txId 重放不再发奖")
+    local replayA = h.rt:on_purchase_completed("hero", GOODS_ID.PERM_CNT, 1, "tx-r3-late-a-after-cancel")
+    assert.is_false(replayA.ok, "同一成交记录重放不再发奖")
     assert.are.equal(1, h.snapshot().permStats.cnt)
     assert.is_true(h.snapshot().respawnPaused)
 
@@ -251,7 +251,7 @@ describe("第三轮商城共享预算：分类型持有与官方三参数回调"
     h.click_card(GOODS_ID.PERM_CNT)
     assert.is_true(h.snapshot().respawnPaused)
 
-    local lateLife1 = h.complete(GOODS_ID.PERM_CNT)
+    local lateLife1 = h.rt:on_purchase_completed("hero", GOODS_ID.PERM_CNT, 1, "tx-r3-cross-life-a-late")
     assert.is_true(lateLife1.ok)
     h.pump()
     assert.are.equal(1, h.snapshot().permStats.cnt)

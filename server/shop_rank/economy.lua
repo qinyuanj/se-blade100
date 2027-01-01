@@ -596,7 +596,22 @@ local function has_detail_hold(player)
   return player.respawnPauseDetailActive == true and player.respawnPauseDetailLifeId == player.lifeId
 end
 
-local function deactivate_payment_records(player, goodsId)
+local function deactivate_payment_records(player, goodsId, lifeId)
+  local records = player.respawnPaymentRecords
+  if not records then
+    return
+  end
+  for i = 1, #records do
+    local record = records[i]
+    if (goodsId == nil or record.goodsId == goodsId)
+      and (lifeId == nil or record.lifeId == lifeId)
+    then
+      record.holdActive = false
+    end
+  end
+end
+
+local function cancel_payment_records(player, goodsId)
   local records = player.respawnPaymentRecords
   if not records then
     return
@@ -604,6 +619,7 @@ local function deactivate_payment_records(player, goodsId)
   for i = 1, #records do
     local record = records[i]
     if goodsId == nil or record.goodsId == goodsId then
+      record.active = false
       record.holdActive = false
     end
   end
@@ -726,7 +742,7 @@ local function refresh_pause_timer(player, now, reqDur)
   return false, false
 end
 
-local function record_payment_intent(self, player, goodsId)
+local function record_payment_intent(self, player, goodsId, now)
   if type(goodsId) ~= "string" or self:resolve_goods(goodsId) == nil then
     return false
   end
@@ -735,36 +751,58 @@ local function record_payment_intent(self, player, goodsId)
     records = {}
     player.respawnPaymentRecords = records
   end
+  -- 同命同商品的未消费购买只对应一个原生弹窗，重复同步仅刷新支付持有不重复入队。
+  for i = 1, #records do
+    local existing = records[i]
+    if existing.active == true and existing.goodsId == goodsId and existing.lifeId == player.lifeId then
+      if player.state == Config.PLAYER_STATE.DEAD then
+        existing.holdActive = true
+      end
+      player.respawnPaymentLedgerUsed = true
+      return true
+    end
+  end
   if #records >= 32 then
     table.remove(records, 1)
   end
   records[#records + 1] = {
     goodsId = goodsId,
     lifeId = player.lifeId,
+    deathSeq = player.deathSeq,
+    requestedAt = now or 0.0,
+    active = true,
     holdActive = (player.state == Config.PLAYER_STATE.DEAD),
   }
   player.respawnPaymentLedgerUsed = true
   return true
 end
 
-local function find_payment_record(player, goodsId)
+local function find_active_payment_record(player, goodsId, fifo)
   local records = player.respawnPaymentRecords
   if not records then
     return nil
   end
-  local fallbackIndex
-  for i = 1, #records do
-    if records[i].goodsId == goodsId then
-      if records[i].lifeId == player.lifeId then
-        return i, records[i]
+  if fifo then
+    for i = 1, #records do
+      local record = records[i]
+      if record.active == true and record.goodsId == goodsId then
+        return i, record
       end
-      fallbackIndex = fallbackIndex or i
+    end
+  else
+    for i = #records, 1, -1 do
+      local record = records[i]
+      if record.active == true and record.goodsId == goodsId then
+        return i, record
+      end
     end
   end
-  if fallbackIndex ~= nil then
-    return fallbackIndex, records[fallbackIndex]
-  end
   return nil
+end
+
+local function is_stale_client_seq(player, payload)
+  local seq = payload and tonumber(payload.clientSeq) or nil
+  return seq ~= nil and seq < (player.respawnPauseClientSeq or 0)
 end
 
 local function apply_client_seq(player, payload)
@@ -817,6 +855,28 @@ function Economy:pause_respawn_timer(player, now, payload)
   end
 
   local tNow = now or 0.0
+  if payload and payload.lifeId ~= nil and player.lifeId ~= nil and payload.lifeId ~= player.lifeId then
+    return {
+      handled = true,
+      ok = false,
+      reason = "life_mismatch",
+      isPaused = player.respawnPaused == true,
+      pauseRemain = math.max(0.0, (player.respawnPauseEnd or tNow) - tNow),
+    }, {
+      sendRespawnState = true,
+    }
+  end
+  if is_stale_client_seq(player, payload) then
+    return {
+      handled = true,
+      ok = false,
+      reason = "stale_client_seq",
+      isPaused = player.respawnPaused == true,
+      pauseRemain = math.max(0.0, (player.respawnPauseEnd or tNow) - tNow),
+    }, {
+      sendRespawnState = true,
+    }
+  end
   if player.respawnPaused then
     self:step_respawn_pause(player, tNow)
   end
@@ -828,14 +888,22 @@ function Economy:pause_respawn_timer(player, now, payload)
   local promptGoods = nil
 
   if holdType == "payment" then
-    if not record_payment_intent(self, player, reqGoods) then
+    if not record_payment_intent(self, player, reqGoods, tNow) then
       return { handled = true, ok = false, reason = "unknown_goods", goodsId = reqGoods }, nil
     end
     promptGoods = build_pause_prompt(self, player, payload)
   else
+    local prevDetailLifeId = player.respawnPauseDetailLifeId
     player.respawnPauseDetailActive = true
     player.respawnPauseDetailGoodsId = reqGoods
     player.respawnPauseDetailLifeId = player.lifeId
+    -- 离开旧详情后旧原生弹窗已不可再购买：同步清理旧详情的支付持有，不重置共享预算时钟。
+    if prevDetailGoodsId ~= nil and prevDetailGoodsId ~= reqGoods then
+      deactivate_payment_records(player, prevDetailGoodsId, prevDetailLifeId or player.lifeId)
+    end
+    if payload and type(payload.prevGoodsId) == "string" and payload.prevGoodsId ~= reqGoods then
+      deactivate_payment_records(player, payload.prevGoodsId, player.lifeId)
+    end
   end
   apply_client_seq(player, payload)
 
@@ -891,11 +959,33 @@ function Economy:cancel_respawn_pause(player, now, payload)
     self:step_respawn_pause(player, tNow)
   end
   local holdType = payload and payload.holdType or nil
+  if payload and payload.lifeId ~= nil and player.lifeId ~= nil and payload.lifeId ~= player.lifeId then
+    player.respawnPauseStateSeq = (player.respawnPauseStateSeq or 0) + 1
+    return {
+      handled = true,
+      ok = false,
+      reason = "life_mismatch",
+      isPaused = player.respawnPaused == true,
+      pauseRemain = math.max(0.0, (player.respawnPauseEnd or tNow) - tNow),
+    }, {
+      sendRespawnState = true,
+    }
+  end
+  if is_stale_client_seq(player, payload) then
+    return {
+      handled = true,
+      ok = false,
+      reason = "stale_client_seq",
+      isPaused = player.respawnPaused == true,
+      pauseRemain = math.max(0.0, (player.respawnPauseEnd or tNow) - tNow),
+    }, {
+      sendRespawnState = true,
+    }
+  end
   if holdType == nil and player.respawnPaused and type(payload) == "table" then
     local mismatchGoods = payload.goodsId ~= nil and payload.goodsId ~= player.respawnPauseGoodsId
     local mismatchToken = payload.pauseToken ~= nil and payload.pauseToken ~= player.respawnPauseToken
-    local mismatchLife = payload.lifeId ~= nil and player.lifeId ~= nil and payload.lifeId ~= player.lifeId
-    if mismatchGoods or mismatchToken or mismatchLife then
+    if mismatchGoods or mismatchToken then
       return {
         handled = true,
         ok = false,
@@ -909,18 +999,6 @@ function Economy:cancel_respawn_pause(player, now, payload)
   end
 
   apply_client_seq(player, payload)
-  if holdType ~= nil and payload.lifeId ~= nil and player.lifeId ~= nil and payload.lifeId ~= player.lifeId then
-    player.respawnPauseStateSeq = (player.respawnPauseStateSeq or 0) + 1
-    return {
-      handled = true,
-      ok = false,
-      reason = "life_mismatch",
-      isPaused = player.respawnPaused == true,
-      pauseRemain = math.max(0.0, (player.respawnPauseEnd or tNow) - tNow),
-    }, {
-      sendRespawnState = true,
-    }
-  end
 
   local prevGoodsId = player.respawnPaused and player.respawnPauseGoodsId or nil
   local prevToken = player.respawnPaused and player.respawnPauseToken or nil
@@ -929,10 +1007,10 @@ function Economy:cancel_respawn_pause(player, now, payload)
       clear_detail_hold(player)
     end
   elseif holdType == "payment" then
-    deactivate_payment_records(player, payload.goodsId)
+    cancel_payment_records(player, payload.goodsId)
   else
     clear_detail_hold(player)
-    deactivate_payment_records(player, nil)
+    cancel_payment_records(player, nil)
   end
 
   local released = refresh_pause_timer(player, tNow, nil)
@@ -958,7 +1036,6 @@ function Economy:sync_shop_holds(player, now, payload)
   end
   payload = payload or {}
   local tNow = now or 0.0
-  apply_client_seq(player, payload)
   if payload.lifeId ~= nil and player.lifeId ~= nil and payload.lifeId ~= player.lifeId then
     player.respawnPauseStateSeq = (player.respawnPauseStateSeq or 0) + 1
     return {
@@ -968,20 +1045,38 @@ function Economy:sync_shop_holds(player, now, payload)
       isPaused = player.respawnPaused == true,
     }, { sendRespawnState = true }
   end
+  if is_stale_client_seq(player, payload) then
+    return {
+      handled = true,
+      ok = false,
+      reason = "stale_client_seq",
+      isPaused = player.respawnPaused == true,
+      pauseRemain = math.max(0.0, (player.respawnPauseEnd or tNow) - tNow),
+    }, { sendRespawnState = true }
+  end
+  apply_client_seq(player, payload)
 
-  if payload.paymentGoodsId ~= nil and not record_payment_intent(self, player, payload.paymentGoodsId) then
+  if payload.paymentGoodsId ~= nil and not record_payment_intent(self, player, payload.paymentGoodsId, tNow) then
     return { handled = true, ok = false, reason = "unknown_goods", goodsId = payload.paymentGoodsId }, nil
   end
   if payload.detailOpen ~= nil then
     if payload.detailOpen == true and type(payload.detailGoodsId) == "string" then
+      local prevDetailGoodsId = player.respawnPauseDetailGoodsId
+      local prevDetailLifeId = player.respawnPauseDetailLifeId
       player.respawnPauseDetailActive = true
       player.respawnPauseDetailGoodsId = payload.detailGoodsId
       player.respawnPauseDetailLifeId = player.lifeId
+      if prevDetailGoodsId ~= nil and prevDetailGoodsId ~= payload.detailGoodsId then
+        deactivate_payment_records(player, prevDetailGoodsId, prevDetailLifeId or player.lifeId)
+      end
     elseif payload.detailOpen == false
       and (payload.detailGoodsId == nil or payload.detailGoodsId == player.respawnPauseDetailGoodsId)
     then
       clear_detail_hold(player)
     end
+  end
+  if type(payload.prevGoodsId) == "string" and payload.prevGoodsId ~= payload.detailGoodsId then
+    deactivate_payment_records(player, payload.prevGoodsId, player.lifeId)
   end
 
   local prevGoodsId = player.respawnPaused and player.respawnPauseGoodsId or nil
@@ -1037,7 +1132,7 @@ function Economy:process_purchase(player, userId, goodsId, count, txId, now)
     return { ok = false, reason = "perm_load_failed", goodsId = goodsId }, nil
   end
 
-  local recordIndex, record = find_payment_record(player, goodsId)
+  local recordIndex, record = find_active_payment_record(player, goodsId, false)
   if item.category ~= "respawn" and recordIndex == nil and txId == nil and player.respawnPaymentLedgerUsed then
     return { ok = false, reason = "unmatched_payment", goodsId = goodsId }, nil
   end
@@ -1052,10 +1147,6 @@ function Economy:process_purchase(player, userId, goodsId, count, txId, now)
     }
   end
 
-  local hadActivePaymentHold = record ~= nil
-    and record.holdActive == true
-    and record.lifeId == player.lifeId
-  local wasPaused = player.respawnPaused == true
   local res, effects
   if item.category == "perm_stat" or item.category == "respawn_charm" then
     if item.category == "perm_stat" then
@@ -1083,17 +1174,16 @@ function Economy:process_purchase(player, userId, goodsId, count, txId, now)
 
   if item.category ~= "respawn" then
     local clearedDetail = false
-    if player.respawnPauseDetailActive
+    if record ~= nil
+      and record.lifeId == player.lifeId
+      and player.respawnPauseDetailActive
       and player.respawnPauseDetailGoodsId == goodsId
       and player.respawnPauseDetailLifeId == player.lifeId
-      and (hadActivePaymentHold or recordIndex == nil or (record and record.holdActive == true))
     then
       clear_detail_hold(player)
       clearedDetail = true
-    elseif recordIndex == nil and txId ~= nil and wasPaused and player.respawnPauseGoodsId == goodsId then
-      clear_detail_hold(player)
-      clearedDetail = true
     end
+    deactivate_payment_records(player, goodsId, player.lifeId)
     local prevGoodsId = player.respawnPaused and player.respawnPauseGoodsId or nil
     local prevToken = player.respawnPaused and player.respawnPauseToken or nil
     local released = refresh_pause_timer(player, tNow, nil)
