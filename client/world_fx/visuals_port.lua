@@ -53,6 +53,8 @@ function VisualsPort.create(ctx, worldBridge)
   local activeRedNameFrame = {}
   local activeKillCallouts = {}
   local activeKillCalloutFrame = {}
+  local activeDamagedBars = {}
+  local activeDamagedBarFrame = {}
   local visualFrameId = 0
   local bladePool = {}
   local activeBlades = {}
@@ -497,6 +499,52 @@ function VisualsPort.create(ctx, worldBridge)
     remove_scene_badge(activeKillCallouts, activeKillCalloutFrame, userId)
   end
 
+  local function destroy_damaged_bar_record(rec)
+    if not rec then
+      return
+    end
+    if rec.fill then
+      safe_set(rec.fill, "Visible", false)
+    end
+    if rec.bg then
+      safe_set(rec.bg, "Visible", false)
+    end
+    if rec.root then
+      safe_set(rec.root, "Visible", false)
+    end
+    local function destroy_child(child)
+      if child then
+        if safe_get(child, "RemoveFromParent") then
+          pcall(child.RemoveFromParent, child)
+        end
+        if safe_get(child, "Destroy") then
+          pcall(child.Destroy, child)
+        end
+      end
+    end
+    destroy_child(rec.fill)
+    destroy_child(rec.bg)
+    local root = rec.root
+    if root then
+      if safe_get(root, "RemoveFromParent") then
+        pcall(root.RemoveFromParent, root)
+      end
+      if safe_get(root, "Destroy") then
+        pcall(root.Destroy, root)
+      end
+    end
+  end
+
+  local function remove_damaged_bar(userId)
+    local rec = activeDamagedBars[userId]
+    if not rec then
+      return
+    end
+    activeDamagedBars[userId] = nil
+    activeDamagedBarFrame[userId] = nil
+    destroy_damaged_bar_record(rec)
+  end
+
   if ctx.on_target_invalidated then
     local badgeDropScratch = {}
     local function drop_invalidated_badges(activeMap, removeFn, userId, oldUnit)
@@ -524,6 +572,7 @@ function VisualsPort.create(ctx, worldBridge)
     ctx.on_target_invalidated(function(userId, oldUnit)
       drop_invalidated_badges(activeRedNameBadges, remove_red_name_badge, userId, oldUnit)
       drop_invalidated_badges(activeKillCallouts, remove_kill_callout, userId, oldUnit)
+      drop_invalidated_badges(activeDamagedBars, remove_damaged_bar, userId, oldUnit)
     end)
   end
 
@@ -846,6 +895,114 @@ function VisualsPort.create(ctx, worldBridge)
       outlineColor = cfg.outlineColor,
       outlineWidth = cfg.outlineWidth,
     })
+  end
+
+  function visuals.sync_damaged_bar(userId, ratio, opacity)
+    local colorNew = e.Color and e.Color.New
+    if ctx.hostDisposed or not SceneGui or not World or not World.CreateUnit or not vec3New or not vec2New or not colorNew then
+      return false
+    end
+    local char = worldBridge.get_target_unit(userId)
+    if not char then
+      remove_damaged_bar(userId)
+      return false
+    end
+
+    local cfg = VisualAssets.DAMAGED_BAR
+    local r = tonumber(ratio) or 0
+    local a = tonumber(opacity) or 0
+    if r < 0 then r = 0 elseif r > 1 then r = 1 end
+    if a <= 0 then
+      remove_damaged_bar(userId)
+      return false
+    elseif a > 1 then
+      a = 1
+    end
+
+    local rec = activeDamagedBars[userId]
+    if rec and rec.unit ~= char then
+      remove_damaged_bar(userId)
+      rec = nil
+    end
+
+    if not rec then
+      local okRoot, root = pcall(
+        SceneGui.CreateSceneNodeAttachUnit,
+        SceneGui,
+        char,
+        "",
+        vec3New(0.0, cfg.offsetY, 0.0),
+        true,
+        { MaxVisibleDistance = VisualAssets.CLIENT_VIEW_DISTANCE }
+      )
+      if not okRoot or not root then
+        return false
+      end
+
+      local bgW = cfg.width + cfg.borderWidth * 2
+      local bgH = cfg.height + cfg.borderWidth * 2
+      local function create_img(name, ax, ay, px, w, h, color, zOrder)
+        local ok, img = pcall(World.CreateUnit, World, "EUIImage", {
+          Parent = root,
+          Name = name,
+          Image = cfg.image,
+          Color = colorNew(color.r, color.g, color.b, color.a or 255),
+          Anchor = vec2New(ax, ay),
+          Position = vec2New(px, 0.0),
+          Size = vec2New(w, h),
+          Opacity = a,
+          Visible = true,
+          LocalZOrder = zOrder,
+          TouchEnabled = false,
+        })
+        if ok and img then
+          return img
+        end
+        return nil
+      end
+
+      local bg = create_img("DamagedBarBg", 0.5, 0.5, 0.0, bgW, bgH, cfg.bgColor, 1)
+      local fill = bg and create_img("DamagedBarFill", 0.0, 0.5, -cfg.width * 0.5, cfg.width * r, cfg.height, cfg.fillColor, 2) or nil
+      if not bg or not fill then
+        destroy_damaged_bar_record({ root = root, bg = bg, fill = fill })
+        return false
+      end
+
+      rec = {
+        root = root,
+        bg = bg,
+        fill = fill,
+        unit = char,
+        offsetY = cfg.offsetY,
+        fillW = cfg.width * r,
+        fillVisible = r > 0,
+        opacity = a,
+      }
+      activeDamagedBars[userId] = rec
+    else
+      local fillW = cfg.width * r
+      if math.abs((rec.fillW or -1) - fillW) > 1e-6 then
+        safe_set(rec.fill, "Size", vec2New(fillW, cfg.height))
+        rec.fillW = fillW
+      end
+      local fillVisible = r > 0
+      if rec.fillVisible ~= fillVisible then
+        safe_set(rec.fill, "Visible", fillVisible)
+        rec.fillVisible = fillVisible
+      end
+      if math.abs((rec.opacity or -1) - a) > 1e-4 then
+        safe_set(rec.bg, "Opacity", a)
+        safe_set(rec.fill, "Opacity", a)
+        rec.opacity = a
+      end
+    end
+
+    activeDamagedBarFrame[userId] = visualFrameId
+    return true
+  end
+
+  function visuals.remove_damaged_bar(userId)
+    remove_damaged_bar(userId)
   end
 
   function visuals.sync_debug_marker(x, y, z, sx, sy, sz, r, gVal, b)
@@ -1183,6 +1340,12 @@ function VisualsPort.create(ctx, worldBridge)
       end
     end
 
+    for uid in pairs(activeDamagedBars) do
+      if activeDamagedBarFrame[uid] ~= visualFrameId then
+        remove_damaged_bar(uid)
+      end
+    end
+
     for i = debugMarkerUsed + 1, debugMarkerActiveCount do
       local unit = debugMarkerActive[i]
       if unit ~= nil then
@@ -1201,6 +1364,9 @@ function VisualsPort.create(ctx, worldBridge)
     for userId in pairs(activeKillCallouts) do
       remove_kill_callout(userId)
     end
+    for userId in pairs(activeDamagedBars) do
+      remove_damaged_bar(userId)
+    end
     dispose_render_unit_cache(debugMarkerStateCache)
     dispose_render_unit_cache(bladeStateCache)
     dispose_render_unit_cache(heldStateCache)
@@ -1214,6 +1380,8 @@ function VisualsPort.create(ctx, worldBridge)
     activeRedNameFrame = {}
     activeKillCallouts = {}
     activeKillCalloutFrame = {}
+    activeDamagedBars = {}
+    activeDamagedBarFrame = {}
     redNameBadgeChannel.active = activeRedNameBadges
     redNameBadgeChannel.frame = activeRedNameFrame
     killCalloutChannel.active = activeKillCallouts

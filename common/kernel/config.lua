@@ -93,6 +93,13 @@ Config.OVERFLOW_FLAT_HEAL = 100
 
 Config.SPAWN_PROTECTED_DURATION = 5.0
 Config.BOT_SPAWN_PROTECTED_DURATION = 2.0
+Config.TUTORIAL_PROTECTION_SECONDS = 20.0
+Config.TUTORIAL_MOVE_DISTANCE = 0.15
+Config.TUTORIAL_MAX_TARGET_RECOVERIES = 2
+Config.TUTORIAL_ICE_DISTANCE = 4.2
+Config.TUTORIAL_DROP_DISTANCE = 2.4
+Config.TUTORIAL_DEFENSE_CLOSE_MARGIN = 0.8
+Config.TUTORIAL_DEFENSE_DURABILITY_MARGIN = 1.5
 Config.INVULNERABLE_SHIELD_DURATION = 10.0
 Config.ITEM_SHIELD_DURATION = Config.INVULNERABLE_SHIELD_DURATION
 Config.MAX_INVULNERABLE_DURATION = 15.0
@@ -364,6 +371,13 @@ Config.ATTRS = {
   IS_RED_NAME = "B_IsRedName",
   BODY_RADIUS = "B_BodyRadius",
   DISPLAY_NAME = "B_DisplayName",
+  HEALTH = "B_Health",
+  MAX_HEALTH = "B_MaxHealth",
+  HEALTH_RATIO = "B_HealthRatio",
+  SKILL_EXPAND_END = "B_SkillExpandEnd",
+  SKILL_EXPAND_CD_END = "B_SkillExpandCdEnd",
+  SKILL_DEFENSE_END = "B_SkillDefenseEnd",
+  SKILL_DEFENSE_CD_END = "B_SkillDefenseCdEnd",
   DUMMY_ID = "B_DummyId",
   IS_DUMMY = "B_IsDummy",
   DUMMY_PATROL = "B_DummyPatrol",
@@ -443,11 +457,37 @@ function Config.spawn_protected_duration(player)
   return Config.SPAWN_PROTECTED_DURATION
 end
 
+function Config.compute_charm_reduced_wait(before, add)
+  local b = math.max(0.0, tonumber(before) or 0.0)
+  local n = tonumber(add) or 0.0
+  local minRemain = tonumber(Config.RESPAWN_CHARM_INSTANT_MIN) or 0.5
+  local reduction = tonumber(Config.RESPAWN_CHARM_REDUCTION) or 5.0
+  return math.max(minRemain, b - n * reduction)
+end
+
 Config.INTENT_KIND = {
   USE_HELD_ITEM = "UseHeldItem",
+  USE_BLADE_SKILL = "UseBladeSkill",
   PAUSE_RESPAWN_TIMER = "PauseRespawnTimer",
   CANCEL_RESPAWN_PAUSE = "CancelRespawnPause",
+  SYNC_SHOP_HOLDS = "SyncShopHolds",
+  SKIP_TUTORIAL = "SkipTutorial",
+  RELEARN_TUTORIAL = "RelearnTutorial",
 }
+
+-- 刀阵扩张与收刀防御标识及数值
+Config.BLADE_SKILL = {
+  EXPAND = "blade_expand",
+  DEFENSE = "blade_defense",
+}
+Config.BLADE_EXPAND_BONUS_LENGTH = 3.0
+Config.BLADE_EXPAND_DURATION = 2.0
+Config.BLADE_EXPAND_COOLDOWN = 10.0
+Config.BLADE_DEFENSE_LENGTH_RATIO = 0.6
+Config.BLADE_DEFENSE_DURABILITY_LOSS_RATIO = 0.2
+Config.BLADE_DEFENSE_DURATION = 2.0
+Config.BLADE_DEFENSE_COOLDOWN = 15.0
+Config.BLADE_SKILL_TRANSITION_SEC = 0.15
 
 Config.BLADE_HEIGHT_OFFSET = 1.0
 Config.ICE_RARE_EFFECT_ID = "official://effect/432"

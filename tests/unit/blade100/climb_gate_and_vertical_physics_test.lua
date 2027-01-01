@@ -3,6 +3,7 @@ local Config = KernelApi.Config
 local Stats = KernelApi.Stats
 local AiConfig = require("server.ai_bots.ai_config")
 local FakeHost = require("tests.support.fake_host")
+local CombatTestHelpers = require("tests.support.combat_test_helpers")
 local Runtime = require("server.app.api").Runtime
 
 local function step_sim_ticks(host, rt, count)
@@ -93,6 +94,7 @@ describe("按需动态攀爬门控、全生命周期复位与离线三维运动�
     local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 2 })
 
     rt:on_player_join("caster", "Caster")
+    CombatTestHelpers.skip_tutorial(rt, "caster")
     host:set_player_position("caster", 0.0, 0.0, -33.0)
     step_sim_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS)
     local botIds = rt:get_room_snapshot().ai.botIds

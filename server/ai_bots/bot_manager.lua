@@ -7,6 +7,7 @@ local CoreApi = require("server.core.api")
 local StateMatrix = CoreApi.StateMatrix
 local SpatialGrid = CoreApi.SpatialGrid
 local ArenaBotBrain = require("server.ai_bots.arena_bot_brain")
+local AiSkillPolicy = require("server.ai_bots.ai_skill_policy")
 
 local BotManager = {}
 BotManager.__index = BotManager
@@ -608,6 +609,21 @@ function BotManager:step_tick(now, tickCount, _snapshots, snapByUid, playerGrid,
     end
   end
   self.roundRobinCursor = cursor
+
+  ---@type fun(uid: string, skillId: string): any
+  local castBladeSkill = ports.cast_blade_skill
+  for i = 1, botCount do
+    local entry = botEntries[i]
+    local aiState = entry.aiState
+    if aiState.pendingSkillId then
+      local botSnap = snapByUid and snapByUid[entry.userId] or nil
+      local player = botSnap and botSnap.player or nil
+      local skillId = AiSkillPolicy.step_pending(botSnap, player, snapByUid, now, aiState)
+      if skillId and castBladeSkill then
+        castBladeSkill(entry.userId, skillId)
+      end
+    end
+  end
 
   return thinksDone
 end

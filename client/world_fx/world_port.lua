@@ -18,6 +18,7 @@ local ATTR_DROP_ANCHOR = Config.ATTRS.DROP_ANCHOR
 local ATTR_STATE = Config.ATTRS.STATE
 local STATE_DEAD = Config.PLAYER_STATE.DEAD
 local ATTR_KEYS = Common.ATTR_KEYS
+local ATTR_HEALTH_RATIO = Config.ATTRS.HEALTH_RATIO
 local VIEW_DIST_SQ = Common.VIEW_DIST_SQ
 local EMPTY_ATTRS = Common.EMPTY_ATTRS
 
@@ -58,22 +59,30 @@ local function connect_signal_safe(sig, fn)
   return conn
 end
 
-local function read_attrs_fast(unit, attrs, getAttrFn)
-  if not getAttrFn then
-    return
-  end
-  if type(unit) == "table" then
-    for i = 1, #ATTR_KEYS do
-      local key = ATTR_KEYS[i]
-      attrs[key] = getAttrFn(unit, key)
-    end
-  else
-    for i = 1, #ATTR_KEYS do
-      local key = ATTR_KEYS[i]
+local function read_unit_attr_value(unit, key, getAttrFn)
+  if getAttrFn then
+    if type(unit) == "table" then
       local ok, val = pcall(getAttrFn, unit, key)
       if ok then
-        attrs[key] = val
+        return val
       end
+    else
+      local ok, val = pcall(getAttrFn, unit, key)
+      if ok then
+        return val
+      end
+    end
+  end
+  return safe_get_attr(unit, key)
+end
+
+local function read_attrs_fast(unit, attrs, getAttrFn)
+  for i = 1, #ATTR_KEYS do
+    local key = ATTR_KEYS[i]
+    if getAttrFn then
+      attrs[key] = read_unit_attr_value(unit, key, getAttrFn)
+    else
+      attrs[key] = safe_get_attr(unit, key)
     end
   end
 end
@@ -316,14 +325,14 @@ function WorldPort.create(ctx)
           local okSig, sig = pcall(getSigFn, unit, key)
           if okSig and sig then
             local conn = connect_signal_safe(sig, function(newVal)
-              if newVal ~= nil then
-                attrs[key] = newVal
-              elseif getAttrFn then
-                local okVal, val = pcall(getAttrFn, unit, key)
-                if okVal then
-                  attrs[key] = val
+                if newVal ~= nil then
+                  attrs[key] = newVal
+                elseif getAttrFn then
+                  local okVal, val = pcall(getAttrFn, unit, key)
+                  if okVal then
+                    attrs[key] = val
+                  end
                 end
-              end
             end)
             if conn ~= nil then
               handles[#handles + 1] = conn
@@ -372,6 +381,8 @@ function WorldPort.create(ctx)
     end
     if not filledByBatch then
       read_attrs_fast(unit, attrs, getAttrFn)
+    elseif attrs[ATTR_HEALTH_RATIO] == nil then
+      attrs[ATTR_HEALTH_RATIO] = read_unit_attr_value(unit, ATTR_HEALTH_RATIO, getAttrFn)
     end
 
     local view = make_readonly_attrs_view(attrs)
@@ -379,7 +390,6 @@ function WorldPort.create(ctx)
       attrs = attrs,
       view = view,
       eventDriven = eventDriven,
-      getAttrFn = getAttrFn,
     }
     return attrs, view
   end

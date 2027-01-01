@@ -13,6 +13,8 @@ local function rand_for_coord(val)
 end
 
 local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
+  CombatTestHelpers.skip_tutorial(rt, killerId)
+  CombatTestHelpers.skip_tutorial(rt, victimId)
   if parkOthers then
     for _, uid in ipairs(parkOthers) do
       host:set_player_position(uid, -180.0, 2.0, -180.0)
@@ -100,6 +102,8 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("victim", "V")
+    CombatTestHelpers.skip_tutorial(rt, "killer")
+    CombatTestHelpers.skip_tutorial(rt, "victim")
 
     CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
     CombatTestHelpers.gm_upgrade(rt, "victim", "lv", 1)
@@ -415,13 +419,13 @@ describe("blade100 #7/#8 reservation, 60s cap & Host respawn loop wiring", funct
       local expectedWait = math.min(60.0, 8.0 + (i - 1) * 2.0)
       assert.is_near(expectedWait, rt:get_player_snapshot("hero").respawnRemain, 1e-6)
       if i < 26 then
-        local res = rt:on_purchase_completed("hero", Config.GOODS_ID.COIN_RESPAWN, 1, "tx_coin_cap_" .. tostring(i))
+        local res = CombatTestHelpers.purchase_respawn(rt, "hero", Config.GOODS_ID.COIN_RESPAWN, 1, "tx_coin_cap_" .. tostring(i))
         assert.is_true(res.ok)
       end
     end
 
     assert.is_near(58.0, rt:get_player_snapshot("hero").respawnRemain, 1e-6)
-    assert.is_true(rt:on_purchase_completed("hero", Config.GOODS_ID.COIN_RESPAWN, 1, "tx_coin_cap_26").ok)
+    assert.is_true(CombatTestHelpers.purchase_respawn(rt, "hero", Config.GOODS_ID.COIN_RESPAWN, 1, "tx_coin_cap_26").ok)
     assert.are.equal(26, rt:get_player_snapshot("hero").respawnCount)
 
     CombatTestHelpers.gm_upgrade(rt, "hero", "lv", 1)
@@ -455,7 +459,7 @@ describe("blade100 #7/#8 reservation, 60s cap & Host respawn loop wiring", funct
     CombatTestHelpers.gm_give_item(rt, "hero", Config.HELD_ITEM.FLASHBANG)
     kill_by_pvp(host, rt, "killer", "hero")
 
-    local keepRes = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_final")
+    local keepRes = CombatTestHelpers.purchase_respawn(rt, "hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_final")
     assert.is_true(keepRes.ok)
     assert.are.equal(Config.RESPAWN_MODE.KEEP, keepRes.mode)
     local heroKeep = rt:get_player_snapshot("hero")
@@ -475,6 +479,8 @@ describe("blade100 #7/#8 reservation, 60s cap & Host respawn loop wiring", funct
     local started = driver.start_host()
     local _, charK = driver.add_player("uK", "uK")
     local _, charV = driver.add_player("uV", "uV")
+    CombatTestHelpers.skip_tutorial(started.runtime, "uK")
+    CombatTestHelpers.skip_tutorial(started.runtime, "uV")
     CombatTestHelpers.gm_upgrade(started.runtime, "uK", "lv", 19)
     CombatTestHelpers.gm_break_all_blades(started.runtime, "uV")
 

@@ -257,6 +257,23 @@ AiConfig.STUCK_MIN_DIST = 0.45
 AiConfig.STUCK_ESCAPE_DURATION = 0.80
 AiConfig.STUCK_ESCAPE_ANGLE_RAD = math.rad(105.0)
 AiConfig.ITEM_GLOBAL_COOLDOWN = 0.40
+-- AI 双招分档参数：novice 按固定间隔低频尝试并允许误判；standard/elite 在思考拍按条件即时决策
+AiConfig.BLADE_SKILL_TUNING = {
+  novice = {
+    attemptIntervalSec = 3.0,
+    misjudgeChance = 0.5,
+  },
+  standard = {
+    attemptIntervalSec = 0.0,
+    misjudgeChance = 0.0,
+  },
+  elite = {
+    attemptIntervalSec = 0.0,
+    misjudgeChance = 0.0,
+  },
+}
+-- 按 LOD0/LOD1/LOD2 控制双招候选评估最小间隔（秒），远距降低决策频率、靠近恢复正常判断
+AiConfig.SKILL_LOD_INTERVAL_SEC = { 0.0, 1.5, 3.0 }
 
 AiConfig.POPULATION_STEP_INTERVAL = 2.0
 AiConfig.POPULATION_STEP_TICKS = 60

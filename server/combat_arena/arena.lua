@@ -79,8 +79,8 @@ function Arena:clear_players(userIds)
   IceField.clear_players(self._iceField, userIds)
 end
 
-function Arena:step_pvp(snapshots, playerGrid, tick, now, fxEvents)
-  return Combat.step_pvp(self._combatState, snapshots, playerGrid, tick, now, fxEvents)
+function Arena:step_pvp(snapshots, playerGrid, tick, now, fxEvents, outDamageHits)
+  return Combat.step_pvp(self._combatState, snapshots, playerGrid, tick, now, fxEvents, outDamageHits)
 end
 
 function Arena:spawn_drop(spec, now)
@@ -184,6 +184,7 @@ function Arena:spawn_kill_drops(victim, x, y, z, rand, now, opts, resolveGroundY
     spec.fromDummy = fromDummy
     spec.victimId = victim.userId
     spec.iceId = nil
+    spec.tutorialOwnerId = nil
     if materialized < materializeBudget then
       local drop, evicted = LootDrop.spawn(self._lootWorld, spec, now)
       drops[#drops + 1] = drop
@@ -248,7 +249,12 @@ function Arena:spawn_ice_drop(iceId, ice, rand, now, resolveGroundY, userCtx)
     rewardType = fallback.type
   end
   local oy = (ice.y ~= nil) and ice.y or SpatialTopology.L0_Y
-  local dx, dz = LootDrop.compute_ice_scatter(ice.x, ice.z, rand, oy)
+  local dx, dz
+  if ice.tutorialOwnerId ~= nil then
+    dx, dz = ice.x, ice.z
+  else
+    dx, dz = LootDrop.compute_ice_scatter(ice.x, ice.z, rand, oy)
+  end
   local dy = resolveGroundY and resolveGroundY(dx, oy, dz, userCtx) or oy
   local spec = self._dropSpecBuf
   spec.id = nil
@@ -266,6 +272,7 @@ function Arena:spawn_ice_drop(iceId, ice, rand, now, resolveGroundY, userCtx)
   spec.fromDummy = false
   spec.victimId = nil
   spec.iceId = iceId
+  spec.tutorialOwnerId = ice.tutorialOwnerId
   return LootDrop.spawn(self._lootWorld, spec, now)
 end
 
@@ -295,6 +302,50 @@ end
 
 function Arena:spawn_gm_ice(kind, sx, sy, sz, rand, now)
   return IceField.spawn_gm_ice(self._iceField, kind, sx, sy, sz, rand, now)
+end
+
+function Arena:spawn_tutorial_ice(ownerUserId, sx, sy, sz, now)
+  return IceField.spawn_tutorial_ice(self._iceField, ownerUserId, sx, sy, sz, now)
+end
+
+function Arena:spawn_tutorial_drop(ownerUserId, sx, sy, sz, now, resolveGroundY, userCtx)
+  local ty = resolveGroundY and resolveGroundY(sx, sy, sz, userCtx) or sy
+  local spec = self._dropSpecBuf
+  spec.id = nil
+  spec.source = "ice"
+  spec.rewardKind = "upgrade"
+  spec.rewardId = "blade_count"
+  spec.rewardType = Config.UPGRADE_TYPE.BLADE_COUNT
+  spec.originX = sx
+  spec.originZ = sz
+  spec.x = sx
+  spec.y = ty
+  spec.z = sz
+  spec.pickupLockSec = Config.ICE_PICKUP_LOCK_SEC
+  spec.ttlSec = Config.DROP_TTL_SEC
+  spec.fromDummy = false
+  spec.victimId = nil
+  spec.iceId = nil
+  spec.tutorialOwnerId = ownerUserId
+  return LootDrop.spawn(self._lootWorld, spec, now)
+end
+
+function Arena:remove_tutorial_targets(ownerUserId, onIceRemoved, onDropRemoved)
+  local nIce = IceField.remove_tutorial_ice(self._iceField, ownerUserId, onIceRemoved)
+  local dropIds = {}
+  for id, drop in pairs(self._lootWorld.drops) do
+    if drop.tutorialOwnerId ~= nil and tostring(drop.tutorialOwnerId) == tostring(ownerUserId) then
+      dropIds[#dropIds + 1] = id
+    end
+  end
+  table.sort(dropIds)
+  for i = 1, #dropIds do
+    local removed = LootDrop.remove(self._lootWorld, dropIds[i])
+    if removed and onDropRemoved then
+      onDropRemoved(removed)
+    end
+  end
+  return nIce, #dropIds
 end
 
 function Arena:clear_gm_ice(onRemoved)

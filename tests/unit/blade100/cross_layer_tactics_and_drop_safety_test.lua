@@ -198,6 +198,7 @@ end
 
 local function setup_observer(rt, host, x, y, z)
   rt:on_player_join("obs1", "Observer")
+  rt:on_intent("obs1", { kind = Config.INTENT_KIND.SKIP_TUTORIAL })
   host:set_player_position("obs1", x or 30.0, y or 0.0, z or -35.0)
   return rt:get_player_snapshot("obs1")
 end

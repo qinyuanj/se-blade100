@@ -210,7 +210,7 @@ describe("blade100 paid respawn authority, settlement diff & idempotency (R-051,
     assert.is_true(permDup.duplicate)
     assert.are.equal(1, rt:get_player_snapshot("hero").permStats.cnt)
 
-    local coinRes = rt:on_purchase_completed("hero", Config.GOODS_ID.COIN_RESPAWN, 1, "tx_coin_1")
+    local coinRes = CombatTestHelpers.purchase_respawn(rt, "hero", Config.GOODS_ID.COIN_RESPAWN, 1, "tx_coin_1")
     local coinTime = host.ports.clock.now()
     assert.is_true(coinRes.ok)
     assert.are.equal(Config.RESPAWN_MODE.COIN, coinRes.mode)
@@ -243,7 +243,7 @@ describe("blade100 paid respawn authority, settlement diff & idempotency (R-051,
     assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("hero").state)
 
     assert.is_true(rt:on_purchase_completed("hero", Config.GOODS_ID.PERM_LV, 1, "tx_perm_lv_2").ok)
-    local keepRes = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_1")
+    local keepRes = CombatTestHelpers.purchase_respawn(rt, "hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_1")
     local keepTime = host.ports.clock.now()
     assert.is_true(keepRes.ok)
     assert.are.equal(Config.RESPAWN_MODE.KEEP, keepRes.mode)
@@ -362,6 +362,9 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     rt:on_player_join("killer", "K")
     rt:on_player_join("hero", "Hero")
     rt:on_player_join("late", "Late")
+    CombatTestHelpers.skip_tutorial(rt, "killer")
+    CombatTestHelpers.skip_tutorial(rt, "hero")
+    CombatTestHelpers.skip_tutorial(rt, "late")
     CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
 
     CombatTestHelpers.gm_upgrade(rt, "hero", "lv", 3)
@@ -391,7 +394,7 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.is_near(2.5, recoverTime - autoAt, 0.05)
 
     local thetaBefore = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "hero"), recoverTime)
-    local recRes = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_race")
+    local recRes = CombatTestHelpers.purchase_respawn(rt, "hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_race")
     assert.is_true(recRes.ok)
     assert.is_true(recRes.recovered)
     assert.are.equal(Config.RESPAWN_MODE.KEEP, recRes.mode)
@@ -449,7 +452,7 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.is_true(afterDup.deathSnapshot.keepRestored)
     assert.are.equal(Config.RESPAWN_MODE.KEEP, afterDup.deathSnapshot.respawnMode)
 
-    local replayNoTx = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1)
+    local replayNoTx = CombatTestHelpers.purchase_respawn(rt, "hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_recheck_restored")
     assert.is_false(replayNoTx.ok)
     assert.are.equal("already_restored", replayNoTx.reason)
 
@@ -462,10 +465,10 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.are.equal(Config.PLAYER_STATE.ALIVE, rt:get_player_snapshot("late").state)
     host:tick_frames(rt, 93, 1 / 30)
 
-    local lateExpired = rt:on_purchase_completed("late", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_late")
+    local lateExpired = CombatTestHelpers.purchase_respawn(rt, "late", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_late")
     assert.is_false(lateExpired.ok)
     assert.are.equal("grace_window_expired", lateExpired.reason)
-    local lateRetry = rt:on_purchase_completed("late", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_late")
+    local lateRetry = CombatTestHelpers.purchase_respawn(rt, "late", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_late")
     assert.is_false(lateRetry.ok)
     assert.are.equal("grace_window_expired", lateRetry.reason)
     assert.is_nil(lateRetry.duplicate)
@@ -509,7 +512,7 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     end
 
     local called, notifyErr = pcall(function()
-      return rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_notify_fail")
+      return CombatTestHelpers.purchase_respawn(rt, "hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_notify_fail")
     end)
     assert.is_false(called)
     assert.are.equal(1, notifyFailures)
@@ -566,6 +569,12 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
       CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
       CombatTestHelpers.gm_give_item(rt, "hero", Config.HELD_ITEM.FLASHBANG)
       kill_by_pvp(host, rt, "killer", "hero")
+      local intentSnap = rt:get_player_snapshot("hero")
+      rt:on_intent("hero", {
+        kind = Config.INTENT_KIND.SYNC_SHOP_HOLDS,
+        paymentGoodsId = product.goodsId,
+        lifeId = intentSnap.lifeId,
+      })
 
       local sendUi = host.ports.net.send_ui
       local notificationError = {}
@@ -606,6 +615,10 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     rt:on_player_join("caster", "C")
     rt:on_player_join("hero_shield", "HeroShield")
     rt:on_player_join("hero_ctrl", "HeroCtrl")
+    CombatTestHelpers.skip_tutorial(rt, "killer")
+    CombatTestHelpers.skip_tutorial(rt, "caster")
+    CombatTestHelpers.skip_tutorial(rt, "hero_shield")
+    CombatTestHelpers.skip_tutorial(rt, "hero_ctrl")
     CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
 
     CombatTestHelpers.gm_upgrade(rt, "hero_shield", "lv", 1)
@@ -624,7 +637,7 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.is_true(shieldBefore.isInvulnerable)
     assert.is_true(shieldBefore.isSpeedBoosted)
 
-    local recShield = rt:on_purchase_completed("hero_shield", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_clear_shield")
+    local recShield = CombatTestHelpers.purchase_respawn(rt, "hero_shield", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_clear_shield")
     assert.is_true(recShield.ok)
     assert.is_true(recShield.recovered)
     local recoverTimeA = host.ports.clock.now()
@@ -664,7 +677,7 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.is_true(ctrlBefore.isStunned)
     assert.is_true(ctrlBefore.stats.walkSpeed < Config.BASE_WALK_SPEED)
 
-    local recCtrl = rt:on_purchase_completed("hero_ctrl", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_clear_ctrl")
+    local recCtrl = CombatTestHelpers.purchase_respawn(rt, "hero_ctrl", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_clear_ctrl")
     assert.is_true(recCtrl.ok)
     assert.is_true(recCtrl.recovered)
     local recoverTimeB = host.ports.clock.now()
@@ -750,7 +763,22 @@ end)
 
 describe("blade100 permanent stats persistence, dirty tracking & BindToClose flush (R-053)", function()
   it("入房读取、无购买离房不写库、购买标脏后离房写库且重进保留；BindToClose 全量刷盘与失败重试保底", function()
-    local host = FakeHost.new({ start_time = 0.0, seed = 706 })
+    local skippedTutorial = {
+      status = "skipped",
+      step = "move",
+      protectionRemain = 0.0,
+      rewardClaimed = false,
+    }
+    local host = FakeHost.new({
+      start_time = 0.0,
+      seed = 706,
+      perm_storage = {
+        uA = { version = 1, permStats = {}, tutorial = skippedTutorial },
+        uB = { version = 1, permStats = {}, tutorial = skippedTutorial },
+        uC = { version = 1, permStats = {}, tutorial = skippedTutorial },
+        uD = { version = 1, permStats = {}, tutorial = skippedTutorial },
+      },
+    })
     local rt = Runtime.new(host.ports)
     host.ports.platform.bind_to_close(function()
       rt:on_close()
@@ -1165,6 +1193,7 @@ describe("Economy 独立纯效果指令与复活等待支付暂停单一所有�
 
     local now, txId = 11.0, "tx_keep_pure"
     local function purchase()
+      eco:sync_shop_holds(player, now, { paymentGoodsId = Config.GOODS_ID.KEEP_RESPAWN })
       return eco:process_purchase(player, player.userId, Config.GOODS_ID.KEEP_RESPAWN, 1, txId, now)
     end
     local res, effects = purchase()

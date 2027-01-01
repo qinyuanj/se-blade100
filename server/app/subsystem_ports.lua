@@ -7,6 +7,7 @@ local StateMatrix = ServerCore.StateMatrix
 local SyncBroadcast = require("server.app.sync_broadcast")
 local SessionLifecycle = require("server.app.session_lifecycle")
 local CombatSettlement = require("server.app.combat_settlement")
+local Tutorial = require("server.app.tutorial")
 
 local SubsystemPorts = {}
 
@@ -68,6 +69,16 @@ function SubsystemPorts.build_bot_ports(ctx)
         SyncBroadcast.relocate_snapshot_instant(botSnap, outcome.toX, outcome.toY, outcome.toZ, playerGrid)
       end
       return outcome
+    end,
+    cast_blade_skill = function(uid, skillId)
+      local player = ctx.players[uid]
+      if not player or not player.isBot or player.isDummy then
+        return nil
+      end
+      return SessionLifecycle.on_intent(ctx, uid, {
+        kind = Config.INTENT_KIND.USE_BLADE_SKILL,
+        skillId = skillId,
+      })
     end,
     get_player_position = getPos,
     get_real_player_count = function()
@@ -197,6 +208,9 @@ function SubsystemPorts.build_gm_ports(ctx)
     end,
     apply_upgrade = function(player, upgradeType, now)
       return CombatSettlement.apply_upgrade_and_sync(ctx, player, upgradeType, now)
+    end,
+    notify_tutorial_stats = function(player, now)
+      Tutorial.on_stats_changed(ctx, player, now)
     end,
     kill_player = function(player, now, fxEvents)
       CombatSettlement.enter_dead_state(ctx, player, nil, nil, now, false, fxEvents)

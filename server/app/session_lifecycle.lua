@@ -6,6 +6,8 @@ local Protocol = require("common.protocol.api").Protocol
 local StateMatrix = require("server.core.api").StateMatrix
 local Economy = require("server.shop_rank.api").Economy
 local SyncBroadcast = require("server.app.sync_broadcast")
+local Tutorial = require("server.app.tutorial")
+local BladeSkill = require("server.app.blade_skill")
 
 local SessionLifecycle = {}
 
@@ -187,11 +189,19 @@ end
 
 local function commit_spawn_into_arena(ctx, player, now)
   player.lifeId = SessionLifecycle.allocate_life_id(ctx)
+  player.lifeStartedAt = now
   SessionLifecycle.reset_multi_kill(player)
   SessionLifecycle.reset_kill_streak(player)
   player.state = Config.PLAYER_STATE.SPAWNING
   player.reforgeEnd = 0.0
-  Stats.apply_spawn_protected_state(player, now)
+  player.teleportProtectedEnd = 0.0
+  local tutorialRemain = Tutorial.prepare_spawn_protection(player, now)
+  if tutorialRemain ~= nil then
+    Stats.apply_spawn_protected_state(player, now, 0)
+    player.protectedEnd = (tutorialRemain > 0.0) and (now + tutorialRemain) or 0.0
+  else
+    Stats.apply_spawn_protected_state(player, now)
+  end
   player.health = player.stats.maxHealth
   Stats.refill_blades(player)
   player.anchor = Geometry.create_anchor(now, 0.0, player.stats.bladeSpeedRad)
@@ -201,16 +211,19 @@ local function commit_spawn_into_arena(ctx, player, now)
   local world = ctx._world
   world.configure_character(player.userId)
   world.teleport_player(player.userId, sx, sy, sz)
+  Tutorial.set_last_position(player, sx, sz)
   player._lastSnapX = nil
   player._lastSnapZ = nil
 
   player.state = Config.PLAYER_STATE.ALIVE
+  Tutorial.on_spawn(ctx, player, now, sx, sy, sz)
   return sx, sy, sz
 end
 
 local function notify_spawn(ctx, player, now)
   SyncBroadcast.sync_player(ctx, player, now)
   SyncBroadcast.send_hud(ctx, player, now)
+  Tutorial.notify(ctx, player, now)
 end
 
 function SessionLifecycle.spawn_into_arena(ctx, player, now)
@@ -236,7 +249,7 @@ function SessionLifecycle.on_player_join(ctx, userId, name, sessionToken)
   activeTokens[userId] = joinToken
 
   local now = ctx._clock.now()
-  local permStats, permRespawnCharmCount, permDirty, loadOk, archiveFloor =
+  local permStats, permRespawnCharmCount, permDirty, loadOk, archiveFloor, savedTutorial =
     ctx.economy:load_player_perm(ctx._storage, userId)
   if not is_session_token_current(ctx, userId, joinToken) or ctx.players[userId] ~= nil then
     invalidate_session_token(ctx, userId, joinToken)
@@ -281,6 +294,7 @@ function SessionLifecycle.on_player_join(ctx, userId, name, sessionToken)
     isRedName = false,
     respawnCount = 0,
     lifeId = 0,
+    lifeStartedAt = now,
     deathSeq = 0,
     deathTick = nil,
     respawnRemain = 0.0,
@@ -288,6 +302,7 @@ function SessionLifecycle.on_player_join(ctx, userId, name, sessionToken)
     respawnUiBucket = nil,
     deathSnapshot = nil,
   }
+  Tutorial.init_on_join(player, savedTutorial, permStats, loadOk, now)
   Economy.clear_respawn_pause(player)
   ctx.leaderboardStore:on_player_join(player, now)
   if not is_session_token_current(ctx, userId, joinToken) or ctx.players[userId] ~= nil then
@@ -338,6 +353,7 @@ function SessionLifecycle.spawn_bot_entity(ctx, botUid, displayName, tierId, arc
     isRedName = false,
     respawnCount = 0,
     lifeId = 0,
+    lifeStartedAt = now,
     deathSeq = 0,
     deathTick = nil,
     respawnRemain = 0.0,
@@ -466,6 +482,7 @@ function SessionLifecycle.on_player_leave(ctx, userId, sessionToken)
   end
   ctx.leaderboardStore:flush_player(player, "leave", now)
   sync_player_archive_floor(ctx, player)
+  Tutorial.on_leave(ctx, player, now)
   ctx.economy:flush_player(player, ctx._storage)
   invalidate_session_token(ctx, userId, player._hostSession)
   SessionLifecycle.clear_respawn_timer(player)
@@ -558,7 +575,14 @@ end
 
 local function apply_keep_recovery(player, snap, now)
   restore_snapshot_progress(player, snap)
-  Stats.apply_spawn_protected_state(player, now)
+  local tutorialRemain = Tutorial.prepare_spawn_protection(player, now)
+  player.teleportProtectedEnd = 0.0
+  if tutorialRemain ~= nil then
+    Stats.apply_spawn_protected_state(player, now, 0)
+    player.protectedEnd = (tutorialRemain > 0.0) and (now + tutorialRemain) or 0.0
+  else
+    Stats.apply_spawn_protected_state(player, now)
+  end
   player.health = player.stats.maxHealth
   Stats.refill_blades(player)
   if player.anchor then
@@ -591,15 +615,33 @@ function SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
   end
 
   local respawnStateExtra = nil
+  if effects.releasedGoodsId ~= nil
+    or effects.releasedPauseToken ~= nil
+    or effects.closedDetailGoodsId ~= nil
+    or effects.completedGoodsId ~= nil
+  then
+    respawnStateExtra = {
+      releasedGoodsId = effects.releasedGoodsId,
+      releasedPauseToken = effects.releasedPauseToken,
+      closedDetailGoodsId = effects.closedDetailGoodsId,
+      completedGoodsId = effects.completedGoodsId,
+    }
+  end
   if effects.keepRecovery then
     local snap = player.deathSnapshot
-    if not snap or player.state ~= Config.PLAYER_STATE.ALIVE then
+    if not snap
+      or player.state ~= Config.PLAYER_STATE.ALIVE
+      or (effects.keepRecoveryDeathSeq ~= nil and snap.deathSeq ~= nil and snap.deathSeq ~= effects.keepRecoveryDeathSeq)
+    then
       return { ok = false, reason = "not_dead", goodsId = res and res.goodsId or nil }
     end
     apply_keep_recovery(player, snap, now)
     respawnStateExtra = {
       visible = false,
       lastMode = Config.RESPAWN_MODE.KEEP,
+      releasedGoodsId = respawnStateExtra and respawnStateExtra.releasedGoodsId or nil,
+      releasedPauseToken = respawnStateExtra and respawnStateExtra.releasedPauseToken or nil,
+      completedGoodsId = effects.completedGoodsId,
     }
   end
 
@@ -649,8 +691,36 @@ function SessionLifecycle.on_intent(ctx, userId, payload)
       return { handled = true, ok = false, reason = "missing_player" }
     end
     local now = ctx._clock.now()
-    local res, effects = ctx.economy:cancel_respawn_pause(player, now)
+    local res, effects = ctx.economy:cancel_respawn_pause(player, now, payload)
     return SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
+  elseif kind == Config.INTENT_KIND.SYNC_SHOP_HOLDS then
+    local player = userId and ctx.players[userId]
+    if not player then
+      return { handled = true, ok = false, reason = "missing_player" }
+    end
+    local now = ctx._clock.now()
+    local res, effects = ctx.economy:sync_shop_holds(player, now, payload)
+    return SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
+  elseif kind == Config.INTENT_KIND.SKIP_TUTORIAL or kind == Config.INTENT_KIND.RELEARN_TUTORIAL then
+    local player = userId and ctx.players[userId]
+    if not player then
+      return { handled = true, ok = false, reason = "missing_player" }
+    end
+    local now = ctx._clock.now()
+    return Tutorial.on_intent(ctx, player, kind, now)
+  elseif kind == Config.INTENT_KIND.USE_BLADE_SKILL then
+    local player = userId and ctx.players[userId]
+    if not player then
+      return { handled = true, ok = false, used = false, reason = "missing_player" }
+    end
+    local skillId = payload.skillId
+    if skillId == nil then
+      skillId = Config.BLADE_SKILL.EXPAND
+    end
+    if type(skillId) ~= "string" then
+      return { handled = true, ok = false, used = false, reason = "unknown_skill" }
+    end
+    return BladeSkill.cast(ctx, player, skillId, ctx._clock.now())
   elseif kind ~= Config.INTENT_KIND.USE_HELD_ITEM then
     return { handled = false, used = false, reason = "unknown_intent" }
   end
@@ -677,6 +747,8 @@ function SessionLifecycle.on_intent(ctx, userId, payload)
   if outcome.itemId == Config.HELD_ITEM.TELEPORT then
     caster._lastSnapX = nil
     caster._lastSnapZ = nil
+  elseif outcome.itemId == Config.HELD_ITEM.INVULNERABLE_SHIELD then
+    Tutorial.on_protection_cleared(ctx, caster, now)
   end
 
   SyncBroadcast.sync_player(ctx, caster, now)

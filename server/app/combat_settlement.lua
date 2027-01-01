@@ -7,8 +7,10 @@ local Protocol = require("common.protocol.api").Protocol
 local StateMatrix = require("server.core.api").StateMatrix
 local Economy = require("server.shop_rank.api").Economy
 local SyncBroadcast = require("server.app.sync_broadcast")
+local BladeSkill = require("server.app.blade_skill")
 local SessionLifecycle = require("server.app.session_lifecycle")
 local SettlementProbe = require("server.app.settlement_probe")
+local Tutorial = require("server.app.tutorial")
 
 local CombatSettlement = {}
 
@@ -184,6 +186,9 @@ function CombatSettlement.apply_upgrade_and_sync(ctx, player, upgradeType, now, 
   end
   SyncBroadcast.sync_player(ctx, player, now)
   SyncBroadcast.send_hud(ctx, player, now)
+  if not (opts and opts.skipTutorial) then
+    Tutorial.on_stats_changed(ctx, player, now)
+  end
   return outcome
 end
 
@@ -218,6 +223,8 @@ local function notify_world_drop_spawned(ctx, drop, evicted, fxEvents)
       expireAt = drop.expireAt,
       victimId = drop.victimId,
       iceId = drop.iceId,
+      tutorialOwnerId = drop.tutorialOwnerId,
+      tutorialReward = drop.tutorialOwnerId ~= nil,
     })
   end
 end
@@ -270,6 +277,7 @@ local function handle_ice_hit(ctx, iceId, ice, hit, dmg, broken, now, fxEvents)
       iceId, ice, ctx._clock.rand, now, resolve_ground_y_for_arena, ctx
     )
     notify_world_drop_spawned(ctx, drop, evicted, fxEvents)
+    Tutorial.on_ice_broken(ctx, ice, hit, drop, now)
 
     fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.ICE_BREAK, {
       iceId = iceId,
@@ -284,6 +292,8 @@ local function handle_ice_hit(ctx, iceId, ice, hit, dmg, broken, now, fxEvents)
       dropType = drop.rewardType,
       dropX = drop.x,
       dropZ = drop.z,
+      tutorialOwnerId = ice.tutorialOwnerId,
+      tutorialReward = ice.tutorialOwnerId ~= nil,
     })
     return
   end
@@ -420,6 +430,7 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
 
   local endedRedName = victim.isRedName == true and not victim.isDummy
   local endedRedNameStreak = endedRedName and (victim.killStreak or 0) or nil
+  local preDeathKillStreak = victim.killStreak or 0
   local isShutdown = endedRedName and killer ~= nil and killer ~= victim
   if opts and opts.death then
     opts.death.endedRedName = endedRedName
@@ -461,6 +472,7 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
     z = pos.z,
   })
 
+  BladeSkill.terminate_all_with_events(ctx, victim, "dead", now, fxEvents)
   if victim.isDummy then
     StateMatrix.enter_dead_state(victim)
     victim._lastSnapX = nil
@@ -492,6 +504,7 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
     permStats = copy_stats(victim.permStats),
     runStats = copy_stats(victim.runStats),
     heldItem = victim.heldItem or "",
+    killStreak = preDeathKillStreak > 0 and preDeathKillStreak or nil,
     isSlowed = StateMatrix.is_slowed(victim, now),
     isSpeedBoosted = StateMatrix.is_speed_boosted(victim, now),
     respawnMode = nil,
@@ -516,8 +529,10 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
   end
 
   SyncBroadcast.sync_player(ctx, victim, now)
-  SyncBroadcast.send_hud(ctx, victim, now)
-  SyncBroadcast.send_respawn_state(ctx, victim, now)
+  if not (opts and opts.deadIds) then
+    SyncBroadcast.send_hud(ctx, victim, now)
+    SyncBroadcast.send_respawn_state(ctx, victim, now)
+  end
   if killer and killer ~= victim then
     SyncBroadcast.send_hud(ctx, killer, now)
   end
@@ -588,6 +603,8 @@ local function on_world_drop_pickup(dropId, drop, pickerSnap, args)
   local fxEvents = args.fxEvents
   CombatSettlement.remove_world_drop(ctx, dropId)
   local picker = pickerSnap.player
+  local bladeCountBefore = picker.stats and picker.stats.bladeCount or 0
+  local aliveBladeBefore = Stats.count_alive_blades(picker)
   local outcome
   if drop.rewardKind == "held" then
     outcome = Stats.apply_held_item(picker, drop.rewardId, { repairOneBlade = true })
@@ -596,7 +613,25 @@ local function on_world_drop_pickup(dropId, drop, pickerSnap, args)
   else
     outcome = CombatSettlement.apply_upgrade_and_sync(ctx, picker, drop.rewardType, now, {
       flatOverflowHeal = Config.OVERFLOW_FLAT_HEAL,
+      skipTutorial = true,
     })
+  end
+  local bladeCountAfter = picker.stats and picker.stats.bladeCount or 0
+  local aliveBladeAfter = Stats.count_alive_blades(picker)
+  local bladeChange = "none"
+  if bladeCountAfter > bladeCountBefore then
+    bladeChange = "new_blade"
+  elseif aliveBladeAfter > aliveBladeBefore then
+    bladeChange = "repair"
+  end
+  if Tutorial.needs_drop_pickup(picker, drop) then
+    Tutorial.on_drop_pickup(ctx, picker, drop, {
+      bladeCountBefore = bladeCountBefore,
+      bladeCountAfter = bladeCountAfter,
+      aliveBladeBefore = aliveBladeBefore,
+      aliveBladeAfter = aliveBladeAfter,
+      bladeChange = bladeChange,
+    }, now)
   end
 
   SyncBroadcast.refresh_snapshot_stats(pickerSnap, now)
@@ -614,6 +649,13 @@ local function on_world_drop_pickup(dropId, drop, pickerSnap, args)
     overflow = outcome and outcome.overflow == true or false,
     healAmount = outcome and outcome.healAmount or 0,
     replacedHeldItem = outcome and outcome.replaced or nil,
+    bladeChange = bladeChange,
+    bladeCountBefore = bladeCountBefore,
+    bladeCountAfter = bladeCountAfter,
+    aliveBladeBefore = aliveBladeBefore,
+    aliveBladeAfter = aliveBladeAfter,
+    tutorialOwnerId = drop.tutorialOwnerId,
+    tutorialReward = drop.tutorialOwnerId ~= nil,
     x = drop.x,
     y = drop.y,
     z = drop.z,
@@ -667,9 +709,23 @@ function CombatSettlement.step_pvp_combat(ctx, now, fxEvents, snapshots, snapByU
   if #snapshots < 2 then
     return nil
   end
-  local clashChanged, damaged, deaths = ctx.arena:step_pvp(snapshots, playerGrid, ctx.tick, now, fxEvents)
+  local damageHitsOut = ctx._pvpDamageHitsOut
+  if not damageHitsOut then
+    damageHitsOut = {}
+    ctx._pvpDamageHitsOut = damageHitsOut
+  end
+  local clashChanged, damaged, deaths, damageHits, damageHitCount =
+    ctx.arena:step_pvp(snapshots, playerGrid, ctx.tick, now, fxEvents, damageHitsOut)
   if not clashChanged then
     return nil
+  end
+
+  if damageHits then
+    local hitCount = damageHitCount or #damageHits
+    for i = 1, hitCount do
+      local hit = damageHits[i]
+      Tutorial.on_blade_damage(ctx, hit.attackerId, hit.victimId, hit.damage, now)
+    end
   end
 
   local deadIds = {}
@@ -681,10 +737,11 @@ function CombatSettlement.step_pvp_combat(ctx, now, fxEvents, snapshots, snapByU
   for uid, _ in pairs(clashChanged) do
     if not deadIds[uid] then
       local p = ctx.players[uid]
-      if p and p.state == Config.PLAYER_STATE.ALIVE and Stats.count_alive_blades(p) == 0 and (p.reforgeEnd or 0.0) <= 0.0 then
-        if not p.disableReforge then
+      if p and p.state == Config.PLAYER_STATE.ALIVE and Stats.count_alive_blades(p) == 0 then
+        if (p.reforgeEnd or 0.0) <= 0.0 and not p.disableReforge then
           p.reforgeEnd = now + Config.REFORGE_DURATION
         end
+        BladeSkill.terminate_all_with_events(ctx, p, "shattered", now, fxEvents)
       end
       toSync[uid] = true
     end
@@ -780,6 +837,13 @@ function CombatSettlement.step_pvp_combat(ctx, now, fxEvents, snapshots, snapByU
     SyncBroadcast.sync_leader_change(ctx, leaderChange, now)
     if (not leaderChange.changed) and deathOpts.leaderDied then
       SyncBroadcast.broadcast_leader_state(ctx, now, true)
+    end
+    for uid in pairs(deadIds) do
+      local player = ctx.players[uid]
+      if player and player.state == Config.PLAYER_STATE.DEAD then
+        SyncBroadcast.send_hud(ctx, player, now)
+        SyncBroadcast.send_respawn_state(ctx, player, now)
+      end
     end
   end
 

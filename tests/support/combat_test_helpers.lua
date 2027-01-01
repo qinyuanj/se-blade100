@@ -92,6 +92,17 @@ function CombatTestHelpers.gm_kill_self(rt, userId)
   return res
 end
 
+-- 走真实立即/保级购买链路：先发送支付持有 intent 登记 active pending，再回调官方三参数成交。
+function CombatTestHelpers.purchase_respawn(rt, userId, goodsId, count, txId)
+  local snap = rt:get_player_snapshot(userId)
+  rt:on_intent(userId, {
+    kind = Config.INTENT_KIND.SYNC_SHOP_HOLDS,
+    paymentGoodsId = goodsId,
+    lifeId = snap and snap.lifeId or nil,
+  })
+  return rt:on_purchase_completed(userId, goodsId, count, txId)
+end
+
 function CombatTestHelpers.find_alive_blade_slot(snap)
   if not snap or not snap.blades or not snap.bladeCount then
     return nil
@@ -138,7 +149,7 @@ end
 function CombatTestHelpers.wait_immunity_end(host, rt, userIds, dt)
   local stepDt = dt or Config.FIXED_DT
   local guard = 0
-  while guard < 600 do
+  while guard < 900 do
     local pending = false
     for _, uid in ipairs(userIds) do
       local snap = rt:get_player_snapshot(uid)
@@ -155,6 +166,13 @@ function CombatTestHelpers.wait_immunity_end(host, rt, userIds, dt)
     host:tick_frames(rt, 1, stepDt)
   end
   error("timed out waiting for protection/invulnerability to expire")
+end
+
+function CombatTestHelpers.skip_tutorial(rt, userId)
+  local snap = rt:get_player_snapshot(userId)
+  if snap and not snap.isBot and not snap.isDummy and snap.tutorial and snap.tutorial.active then
+    rt:on_intent(userId, { kind = Config.INTENT_KIND.SKIP_TUTORIAL })
+  end
 end
 
 function CombatTestHelpers.reforge_to_single_blade(host, rt, userId, dt)
@@ -441,7 +459,7 @@ function CombatTestHelpers.find_or_spawn_ice(host, rt, opts)
     end
     table.sort(ids)
     for _, id in ipairs(ids) do
-      if not excludeIds[id] then
+      if not excludeIds[id] and not tostring(id):match("^tutorial_ice_") then
         local b = blocks[id]
         local kindOk = (not wantKind) or (b.kind == wantKind)
         local rKindOk = (not wantRewardKind) or (b.rewardKind == wantRewardKind)

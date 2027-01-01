@@ -8,7 +8,7 @@ local Runtime = require("server.app.api").Runtime
 local respawnTxSeq = 0
 local function respawn_via_coin(rt, userId)
   respawnTxSeq = respawnTxSeq + 1
-  local res = rt:on_purchase_completed(
+  local res = CombatTestHelpers.purchase_respawn(rt,
     userId,
     Config.GOODS_ID.COIN_RESPAWN,
     1,
@@ -20,6 +20,8 @@ end
 
 local function kill_by_pvp(host, rt, killerId, victimId, parkOthers, opts)
   opts = opts or {}
+  CombatTestHelpers.skip_tutorial(rt, killerId)
+  CombatTestHelpers.skip_tutorial(rt, victimId)
   local killerSnap = rt:get_player_snapshot(killerId)
   local victimSnap = rt:get_player_snapshot(victimId)
   assert.is_not_nil(killerSnap)
@@ -387,6 +389,9 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     rt:on_player_join("p1", "Red Leader")
     rt:on_player_join("p2", "Hunter")
     rt:on_player_join("p3", "Fodder")
+    rt:on_intent("p1", { kind = Config.INTENT_KIND.SKIP_TUTORIAL })
+    rt:on_intent("p2", { kind = Config.INTENT_KIND.SKIP_TUTORIAL })
+    rt:on_intent("p3", { kind = Config.INTENT_KIND.SKIP_TUTORIAL })
 
     CombatTestHelpers.grant_kill_streak(host, rt, "p1", 5)
     assert.are.equal("p1", rt:get_room_snapshot().leaderUserId)

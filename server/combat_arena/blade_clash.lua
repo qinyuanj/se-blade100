@@ -2,6 +2,7 @@ local KernelApi = require("common.kernel.api")
 local Config = KernelApi.Config
 local SpatialTopology = KernelApi.SpatialTopology
 local Stats = KernelApi.Stats
+local BladeSkillMath = KernelApi.BladeSkillMath
 local Protocol = require("common.protocol.api").Protocol
 local StateMatrix = require("server.core.api").StateMatrix
 local ClashSolver = require("server.combat_arena.clash_solver")
@@ -168,9 +169,14 @@ local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFrac
       local immuneA = now ~= nil and is_blade_durability_immune(pA, now)
       local immuneB = now ~= nil and is_blade_durability_immune(pB, now)
       mark_clash_cooldown(cooldowns, h.id1, h.slot1, h.id2, h.slot2, now)
-      local loss = durA < durB and durA or durB
-      local remA = immuneA and durA or (durA - loss)
-      local remB = immuneB and durB or (durB - loss)
+      local lossBase = durA < durB and durA or durB
+      local defendA = BladeSkillMath.is_effectively_defending(pA, now)
+      local defendB = BladeSkillMath.is_effectively_defending(pB, now)
+      local lossRatio = Config.BLADE_DEFENSE_DURABILITY_LOSS_RATIO or 0.2
+      local lossA = immuneA and 0 or (defendA and math.max(1, lossBase * lossRatio) or lossBase)
+      local lossB = immuneB and 0 or (defendB and math.max(1, lossBase * lossRatio) or lossBase)
+      local remA = math.max(0, durA - lossA)
+      local remB = math.max(0, durB - lossB)
       if not immuneA then
         pA.blades[h.slotA + 1] = remA
         changed[pA.userId] = true
@@ -193,7 +199,11 @@ local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFrac
           slotA = h.slotA,
           playerB = pB.userId,
           slotB = h.slotB,
-          loss = loss,
+          loss = lossBase,
+          lossA = lossA,
+          lossB = lossB,
+          defendA = defendA,
+          defendB = defendB,
           remainA = remA,
           remainB = remB,
           x = contactX,

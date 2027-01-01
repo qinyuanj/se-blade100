@@ -958,6 +958,8 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     local runtime = Runtime.new(host.ports)
     runtime:on_player_join("p1", "P1")
     runtime:on_player_join("p2", "P2")
+    CombatTestHelpers.skip_tutorial(runtime, "p1")
+    CombatTestHelpers.skip_tutorial(runtime, "p2")
     CombatTestHelpers.wait_immunity_end(host, runtime, { "p1", "p2" })
     host:set_player_position("p1", 0.0, 2.0, 0.0)
     host:set_player_position("p2", 3.0, 2.0, 0.0)
@@ -2297,15 +2299,68 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     adapter.destroy()
   end)
 
+  it("bootstrap 跟踪世界创建双招按钮时 TouchEnabled 只由统一入口写回一次", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local worldSvc = fx.env.game:GetService("World")
+    local origCreateUnit = worldSvc.CreateUnit
+    local touchWrites = {}
+    worldSvc.CreateUnit = function(selfSvc, className, desc)
+      local unit = origCreateUnit(selfSvc, className, desc)
+      if className == "EUIButton" and type(desc) == "table"
+        and (desc.Name == "btn_skillExpand" or desc.Name == "btn_skillDefense")
+      then
+        touchWrites[desc.Name] = 0
+        local name = desc.Name
+        local proxy
+        proxy = setmetatable({}, {
+          __index = function(_, k)
+            local v = unit[k]
+            if type(v) == "function" then
+              return function(selfArg, ...)
+                if selfArg == proxy then
+                  return v(unit, ...)
+                end
+                return v(selfArg, ...)
+              end
+            end
+            return v
+          end,
+          __newindex = function(_, k, v)
+            if k == "TouchEnabled" then
+              touchWrites[name] = touchWrites[name] + 1
+            end
+            unit[k] = v
+          end,
+        })
+        return proxy
+      end
+      return unit
+    end
+
+    ClientInit.start({ env = fx.env, isStudio = true })
+    assert.is_not_nil(touchWrites.btn_skillExpand)
+    assert.is_not_nil(touchWrites.btn_skillDefense)
+    assert.are.equal(1, touchWrites.btn_skillExpand, "btn_skillExpand 初始化 TouchEnabled 写入次数")
+    assert.are.equal(1, touchWrites.btn_skillDefense, "btn_skillDefense 初始化 TouchEnabled 写入次数")
+    ClientInit.Destroy()
+  end)
+
   it("RespawnHudMemo 截断阵亡等待期无关 hud_stats 重绘并精准响应商城消费字段", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
     local renderer = ClientInit.start({ env = fx.env, isStudio = true })
 
     local calls = {}
     local origRespawn = renderer.views.respawn.UpdateRespawn
+    local origRespawnTick = renderer.views.respawn.UpdateRespawnTick
+    local fullCalls = 0
     renderer.views.respawn.UpdateRespawn = function(selfView, rs, hs)
+      fullCalls = fullCalls + 1
       calls[#calls + 1] = { rs = rs, hs = hs }
       return origRespawn(selfView, rs, hs)
+    end
+    renderer.views.respawn.UpdateRespawnTick = function(selfView, rs, hs)
+      calls[#calls + 1] = { rs = rs, hs = hs }
+      return origRespawnTick(selfView, rs, hs)
     end
 
     local NIL = {}
@@ -2417,9 +2472,11 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal(2, #calls, "减时卡数量变化须触发刷新")
 
     calls = {}
+    fullCalls = 0
     fx.set_time(100.2)
     fx.frameSignal:Fire()
     assert.are.equal(1, #calls)
+    assert.are.equal(0, fullCalls, "纯倒计时步进走轻量刷新不触发全量商城重绘")
     assert.are.equal(initialSnap, calls[1].rs)
     assert.is_near(9.8, initialSnap.respawnRemain, 1e-6)
     assert.is_near(9.8, calls[1].rs.respawnRemain, 1e-6)
@@ -2603,10 +2660,16 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       return origApply(selfView, layout)
     end
     local respawnUpdateCalls = 0
+    local respawnTickCalls = 0
     local origUpdate = renderer.views.respawn.UpdateRespawn
+    local origUpdateTick = renderer.views.respawn.UpdateRespawnTick
     renderer.views.respawn.UpdateRespawn = function(selfView, rs, hs)
       respawnUpdateCalls = respawnUpdateCalls + 1
       return origUpdate(selfView, rs, hs)
+    end
+    renderer.views.respawn.UpdateRespawnTick = function(selfView, rs, hs)
+      respawnTickCalls = respawnTickCalls + 1
+      return origUpdateTick(selfView, rs, hs)
     end
 
     devW, devH = 2402, 1080
@@ -2615,7 +2678,8 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
 
     assert.are.equal(1, respawnLayoutCalls, "同帧尺寸变化只触发一次重排")
     assert.is_near(9.8, remainSeenDuringLayout, 1e-6, "帧步进须在布局 Effect flush 前完成于同一批次")
-    assert.are.equal(1, respawnUpdateCalls)
+    assert.are.equal(1, respawnUpdateCalls + respawnTickCalls, "同帧视口变化与帧步进合并后仅刷新一次")
+    assert.are.equal(1, respawnTickCalls, "纯帧步进使用轻量倒计时刷新")
     assert.is_near(9.8, renderer.hud.signals.respawnState:now().respawnRemain, 1e-6)
   end)
 
@@ -2839,5 +2903,80 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     } })
     assert.are.equal(0.0, renderer.hitstopEnd, "掉帧帧内不应再叠加人为打击顿帧")
     adapter.destroy()
+  end)
+
+  it("Runtime 与 FakeHost 驱动首次移动、保护倒计时、跳过与重学经 Protocol 到 Bootstrap", function()
+    local host = FakeHost.new({ start_time = 100.0, seed = 24001 })
+    local runtime = Runtime.new(host.ports)
+    local fx = make_env({ startTime = 100.0, localUserId = "p1" })
+    local processedUi = 0
+
+    local function pump_tutorial_messages()
+      local messages = host:get_ui_messages()
+      for i = processedUi + 1, #messages do
+        local msg = messages[i]
+        if type(msg.payload) == "table"
+          and msg.payload.kind == "tutorial_progress"
+          and (msg.target == "p1" or msg.userId == "p1")
+        then
+          fx.set_time(host.ports.clock.now())
+          fx.stateSignal:Fire(msg.payload)
+        end
+      end
+      processedUi = #messages
+    end
+
+    local sentIntents = {}
+    ClientInit.start({
+      env = fx.env,
+      isStudio = false,
+      sendIntent = function(payload)
+        sentIntents[#sentIntents + 1] = payload
+        return runtime:on_intent("p1", payload)
+      end,
+    })
+    assert.is_true(fx.byName.panel_miniBoard.Visible)
+    assert.is_true(fx.byName.btn_statsToggle.Visible)
+
+    assert.is_true(runtime:on_player_join("p1", "Newbie"))
+    pump_tutorial_messages()
+    assert.is_true(fx.byName.panel_tutorialBanner.Visible)
+    assert.are.equal("拖动摇杆，靠近冰块", fx.byName.label_tutorialHint.Text)
+    assert.is_true(fx.byName.label_tutorialProtection.Text:find("20", 1, true) ~= nil)
+    assert.is_true(fx.byName.btn_skipTutorial.Visible)
+    assert.is_false(fx.byName.panel_miniBoard.Visible)
+    assert.is_false(fx.byName.btn_statsToggle.Visible)
+    assert.is_false(fx.byName.panel_statsGrid.Visible)
+
+    host.ports.world.move_player("p1", 1.0, 0.0)
+    host:tick_frames(runtime, 1, Config.FIXED_DT)
+    host:step_physics(Config.FIXED_DT, runtime)
+    host:tick_frames(runtime, 1, Config.FIXED_DT)
+    pump_tutorial_messages()
+    assert.are.equal("break_ice", runtime:get_player_snapshot("p1").tutorial.step)
+    assert.are.equal("让旋转的刀碰到冰块！", fx.byName.label_tutorialHint.Text)
+    assert.is_true(fx.byName.label_tutorialFeedback.Visible)
+    assert.are.equal("移动完成！", fx.byName.label_tutorialFeedback.Text)
+
+    fx.set_time(host.ports.clock.now() + 1.0)
+    fx.frameSignal:Fire()
+    assert.is_true(fx.byName.label_tutorialProtection.Text:find("19", 1, true) ~= nil)
+
+    fx.byName.btn_skipTutorial.OnClicked:Fire("p1")
+    pump_tutorial_messages()
+    assert.are.equal(Config.INTENT_KIND.SKIP_TUTORIAL, sentIntents[#sentIntents].kind)
+    assert.are.equal("skipped", runtime:get_player_snapshot("p1").tutorial.status)
+    assert.is_false(fx.byName.panel_tutorialBanner.Visible)
+    assert.is_true(fx.byName.panel_miniBoard.Visible)
+    assert.is_true(fx.byName.btn_statsToggle.Visible)
+    assert.is_false(fx.byName.btn_skipTutorial.Visible)
+    assert.is_true(fx.byName.btn_relearnTutorial.Visible)
+
+    fx.byName.btn_relearnTutorial.OnClicked:Fire("p1")
+    pump_tutorial_messages()
+    assert.are.equal(Config.INTENT_KIND.RELEARN_TUTORIAL, sentIntents[#sentIntents].kind)
+    assert.are.equal("skipped", runtime:get_player_snapshot("p1").tutorial.status)
+    assert.is_true(fx.byName.label_tutorialFeedback.Visible)
+    assert.is_true(fx.byName.label_tutorialFeedback.Text:find("重学", 1, true) ~= nil)
   end)
 end)

@@ -514,6 +514,14 @@ function HostTestEnv.create(opts)
         permTable[key] = val
         storeSets[#storeSets + 1] = { key = key, val = val }
       end,
+      UpdateAsync = function(_, key, transform)
+        local val = transform(permTable[key])
+        if val ~= nil then
+          permTable[key] = val
+          storeSets[#storeSets + 1] = { key = key, val = val }
+        end
+        return val
+      end,
     }
 
     services.DataStoreService = {

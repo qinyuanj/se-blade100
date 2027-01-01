@@ -287,7 +287,7 @@ end
 
 local function build_ai_rows(self, world, parent, rowW, btnH, rowH, colGap, api, fsMicro)
   local nodes = self.nodes
-  local aiRow = world:CreateUnit("EUILayout", {
+  local aiRow = EuiPrimitives.create_unit(world, "EUILayout", {
     Parent       = parent,
     Name         = "row_gm_aiTargets",
     Position     = UiStyle.ToVector2(api, 0, 0),
@@ -492,7 +492,7 @@ function UiGmPanel:Init(ctx)
   self.nodes.label_gmToggle = toggleHandle.label
   self.nodes.toggleBtnHandle = toggleHandle
 
-  local drawer = world:CreateUnit("EUIImage", {
+  local drawer = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent              = rootNode,
     Name                = "panel_gmDrawer",
     Image               = STYLE.ASSET_SOLID,
@@ -507,7 +507,7 @@ function UiGmPanel:Init(ctx)
   })
   self.nodes.panel_gmDrawer = drawer
 
-  local drawerInner = world:CreateUnit("EUIImage", {
+  local drawerInner = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = drawer,
     Name         = "panel_gmDrawerInner",
     Image        = STYLE.ASSET_SOLID,
@@ -572,7 +572,7 @@ function UiGmPanel:Init(ctx)
   }, api)
   self.nodes.label_gmStatus = labelStatus
 
-  local panelTabs = world:CreateUnit("EUIImage", {
+  local panelTabs = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = drawerInner,
     Name         = "panel_gmTabs",
     Image        = STYLE.ASSET_SOLID,
@@ -608,7 +608,7 @@ function UiGmPanel:Init(ctx)
     }, api)
     append_conns(self.conns, btnTab.conns)
 
-    local accentBar = world:CreateUnit("EUIImage", {
+    local accentBar = EuiPrimitives.create_unit(world, "EUIImage", {
       Parent       = btnTab.root,
       Name         = "bar_gmTabAccent_" .. tostring(tabKey),
       Image        = STYLE.ASSET_SOLID,
@@ -630,7 +630,7 @@ function UiGmPanel:Init(ctx)
     self.cache.tabs[tabKey] = { active = isActive }
   end
 
-  local panelFooter = world:CreateUnit("EUIImage", {
+  local panelFooter = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = drawerInner,
     Name         = "panel_gmFooter",
     Image        = STYLE.ASSET_SOLID,
@@ -704,7 +704,7 @@ function UiGmPanel:Init(ctx)
       listDesc.ListviewGravity = enums.EUIListviewGravity.Left
     end
 
-    local listView = world:CreateUnit("EUIListView", listDesc)
+    local listView = EuiPrimitives.create_unit(world, "EUIListView", listDesc)
     self.nodes["list_gmActions_" .. tostring(tabKey)] = listView
     self.nodes.lists[tabKey] = listView
     self.cache["listVis_" .. tabKey] = isVis
@@ -716,7 +716,7 @@ function UiGmPanel:Init(ctx)
     local tabItems = itemsByTab[tabKey] or {}
     local rowCount = math.ceil(#tabItems / 2)
     for rowIdx = 1, rowCount do
-      local rowNode = world:CreateUnit("EUILayout", {
+      local rowNode = EuiPrimitives.create_unit(world, "EUILayout", {
         Parent       = listView,
         Name         = string.format("row_gm_%s_%d", tostring(tabKey), rowIdx),
         Position     = UiStyle.ToVector2(api, 0, 0),

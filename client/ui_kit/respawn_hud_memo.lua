@@ -6,7 +6,7 @@ local STAT_KEYS = Stats.PERM_KEYS
 local STAT_KEY_COUNT = #STAT_KEYS
 local RESPAWN_HUD_FIELDS = {
   "deathId", "bladeLevel", "bladeMaxDur", "bladeCount", "bladeSpeedDeg",
-  "bladeLength", "walkSpeed", "moveSteps", "maxHealth", "hpSteps",
+  "bladeLength", "walkSpeed", "moveSteps", "maxHealth", "hpSteps", "killStreak",
 }
 local HUD_FIELD_COUNT = #RESPAWN_HUD_FIELDS
 local SEP = "\31"

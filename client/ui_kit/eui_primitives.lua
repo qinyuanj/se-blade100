@@ -15,6 +15,7 @@ EuiPrimitives.DEFAULT_FONT_BODY = DEFAULT_FONT_BODY
 local function resolve_api(api)
   return {
     Vector2 = (api and api.Vector2) or _G.Vector2,
+    Vector3 = (api and api.Vector3) or _G.Vector3,
     Vector4 = (api and api.Vector4) or _G.Vector4,
     Color   = (api and api.Color)   or _G.Color,
     Enums   = (api and api.Enums)   or _G.Enums,
@@ -137,6 +138,7 @@ end
 function EuiPrimitives.build_api(ctx)
   local raw = {
     Vector2 = (ctx and ctx.api and ctx.api.Vector2) or (ctx and ctx.Vector2) or _G.Vector2,
+    Vector3 = (ctx and ctx.api and ctx.api.Vector3) or (ctx and ctx.Vector3) or _G.Vector3,
     Vector4 = (ctx and ctx.api and ctx.api.Vector4) or (ctx and ctx.Vector4) or _G.Vector4,
     Color   = (ctx and ctx.api and ctx.api.Color)   or (ctx and ctx.Color)   or _G.Color,
     Enums   = (ctx and ctx.api and ctx.api.Enums)   or (ctx and ctx.Enums)   or _G.Enums,
@@ -367,11 +369,31 @@ function EuiPrimitives.set_visible(cache, key, node, visible)
   end
 end
 
+-- SE 部分节点（EUIButton/EUIImage/EUITextLabel 等）在 CreateUnit 参数表中忽略 TouchEnabled，
+-- 统一封装创建后在最后显式写回触摸开关，避免暗幕/纯展示底框意外吞触摸。
+function EuiPrimitives.create_unit(world, className, desc)
+  local node = world:CreateUnit(className, desc)
+  if node ~= nil and desc ~= nil then
+    if desc.TouchEnabled ~= nil then
+      node.TouchEnabled = (desc.TouchEnabled == true)
+    end
+    if desc.SwallowTouchEnabled ~= nil then
+      node.SwallowTouchEnabled = (desc.SwallowTouchEnabled == true)
+    end
+  end
+  return node
+end
+
 function EuiPrimitives.set_disabled(cache, key, node, disabled)
   local v = (disabled == true)
   if node and cache[key] ~= v then
     cache[key] = v
+    -- SE EUIButton 在 Disabled=true 时会清空 TouchEnabled，需重新赋值保持原触摸开关
+    local okTouch, prevTouch = pcall(function() return node.TouchEnabled end)
     node.Disabled = v
+    if okTouch and prevTouch == true and node.TouchEnabled ~= true then
+      node.TouchEnabled = true
+    end
   end
 end
 

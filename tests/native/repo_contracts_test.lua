@@ -1064,6 +1064,8 @@ describe("repo mechanical contracts", function()
       "client/hud/hud_stats_section.lua",
       "client/hud/hud_item_miniboard_section.lua",
       "client/hud/hud_feedback_arrow_section.lua",
+      "client/hud/hud_tutorial_section.lua",
+      "client/hud/hud_skill_section.lua",
     }) do
       local code = strip_comments_only(read_text(path))
       for _, tbl in ipairs({ "UPGRADE_LABELS", "HELD_ITEM_LABELS", "HELD_CAST_TIPS", "CONTROL_TIPS" }) do
@@ -1092,6 +1094,7 @@ describe("repo mechanical contracts", function()
       "server/ai_bots/ai_intent_scorer.lua",
       "server/ai_bots/ai_steering.lua",
       "server/ai_bots/ai_item_policy.lua",
+      "server/ai_bots/ai_skill_policy.lua",
     }
     local forbiddenStageDeps = {
       ["server.ai_bots.arena_bot_brain"] = true,
@@ -1100,6 +1103,7 @@ describe("repo mechanical contracts", function()
       ["server.ai_bots.ai_intent_scorer"] = true,
       ["server.ai_bots.ai_steering"] = true,
       ["server.ai_bots.ai_item_policy"] = true,
+      ["server.ai_bots.ai_skill_policy"] = true,
     }
     for _, path in ipairs(aiStageFiles) do
       local stageCode = strip_comments_only(read_text(path))
@@ -1142,10 +1146,13 @@ describe("repo mechanical contracts", function()
       "new",
       "pick_spawn_position",
       "remove_drop",
+      "remove_tutorial_targets",
       "spawn_drop",
       "spawn_gm_ice",
       "spawn_ice_drop",
       "spawn_kill_drops",
+      "spawn_tutorial_drop",
+      "spawn_tutorial_ice",
       "step_ice_combat",
       "step_ice_refill",
       "step_pending_kill_drops",
@@ -1430,10 +1437,15 @@ describe("repo mechanical contracts", function()
         "destroy",
         "is_combat_hud_suppressed",
         "new",
+        "on_detail_goods_changed",
         "on_fx_message",
         "on_state_message",
         "request_buy_shop_item",
         "request_paid_respawn",
+        "request_relearn_tutorial",
+        "request_skip_tutorial",
+        "request_use_blade_defense",
+        "request_use_blade_expand",
         "request_use_held_item",
         "set_leaderboard_open",
         "set_local_user_id",
@@ -1511,6 +1523,7 @@ describe("repo mechanical contracts", function()
         "respawnHudMemo",
         "respawnState",
         "respawnTick",
+        "tutorial",
       },
       sorted_keys(probeHud.signals),
       "HudController.signals 仅允许暴露本局只读信号集合"
@@ -1556,6 +1569,8 @@ describe("repo mechanical contracts", function()
       "client/hud/hud_stats_section.lua",
       "client/hud/hud_item_miniboard_section.lua",
       "client/hud/hud_feedback_arrow_section.lua",
+      "client/hud/hud_tutorial_section.lua",
+      "client/hud/hud_skill_section.lua",
     }
     local forbiddenHudSectionDeps = {
       ["client.hud.ui_hud_view"] = true,
@@ -1564,6 +1579,8 @@ describe("repo mechanical contracts", function()
       ["client.hud.hud_stats_section"] = true,
       ["client.hud.hud_item_miniboard_section"] = true,
       ["client.hud.hud_feedback_arrow_section"] = true,
+      ["client.hud.hud_tutorial_section"] = true,
+      ["client.hud.hud_skill_section"] = true,
     }
     for _, sectionPath in ipairs(hudSectionFiles) do
       local sectionSrc = strip_comments_only(read_text(sectionPath))
@@ -1608,6 +1625,9 @@ describe("repo mechanical contracts", function()
       "client/hud/hud_stats_section.lua",
       "client/hud/hud_item_miniboard_section.lua",
       "client/hud/hud_feedback_arrow_section.lua",
+      "client/hud/hud_tutorial_section.lua",
+      "client/hud/hud_skill_section.lua",
+      "client/ui_kit/price_display.lua",
       "client/menus/ui_respawn_shop_view.lua",
       "client/menus/ui_leaderboard_view.lua",
       "client/devtools/gm/ui_gm_panel.lua",

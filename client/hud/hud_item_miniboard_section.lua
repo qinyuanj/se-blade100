@@ -26,13 +26,6 @@ local relayout_label = EuiPrimitives.relayout_label
 local MINI_ROW_NAMES = { "label_miniRow_1", "label_miniRow_2", "label_miniRow_3" }
 local MINI_ROW_COLOR_KEYS = { "label_miniRow_1_color", "label_miniRow_2_color", "label_miniRow_3_color" }
 
-local function make_rgba(r, g, b, a)
-  return { r = r, g = g, b = b, a = a or 255, _euiKind = "Color" }
-end
-
-local BTN_PRESS_TINT = make_rgba(218, 202, 178, 255)
-local BTN_WHITE_TINT = make_rgba(255, 255, 255, 255)
-
 local HudItemMiniboardSection = {}
 HudItemMiniboardSection.__index = HudItemMiniboardSection
 
@@ -65,16 +58,16 @@ function HudItemMiniboardSection:init(opts)
   self.conns = {}
 
   local itemW, itemH = hud.useItemSize.w, hud.useItemSize.h
-  local btnUseHeldItem = world:CreateUnit("EUIButton", {
+  local btnUseHeldItem = EuiPrimitives.create_unit(world, "EUIButton", {
     Parent              = parent,
     Name                = "btn_useHeldItem",
-    NormalImage         = STYLE.ASSET_SLOT_WOOD_BG,
-    PressImage          = STYLE.ASSET_SLOT_WOOD_BG,
-    DisableImage        = STYLE.ASSET_SLOT_WOOD_BG,
+    NormalImage         = STYLE.ASSET_BTN_BLUE,
+    PressImage          = STYLE.ASSET_BTN_BLUE,
+    DisableImage        = STYLE.ASSET_BTN_BLUE,
     StretchArea         = UiStyle.ToVector4(api, STYLE.SA_CARD),
-    ButtonNormalColor   = UiStyle.ToColor(api, BTN_WHITE_TINT),
-    ButtonPressColor    = UiStyle.ToColor(api, BTN_PRESS_TINT),
-    ButtonDisableColor  = UiStyle.ToColor(api, STYLE.BTN_DISABLED_BG_COLOR),
+    ButtonNormalColor   = UiStyle.ToColor(api, STYLE.ICE_CYAN_BORDER_COLOR),
+    ButtonPressColor    = UiStyle.ToColor(api, STYLE.ICE_DEEP_MID_COLOR),
+    ButtonDisableColor  = UiStyle.ToColor(api, STYLE.ICE_DEEP_MID_COLOR),
     Disabled            = true,
     Position            = UiStyle.ToVector2(api, hud.useItemCenter.x, hud.useItemCenter.y),
     Size                = UiStyle.ToVector2(api, itemW, itemH),
@@ -83,17 +76,22 @@ function HudItemMiniboardSection:init(opts)
     SwallowTouchEnabled = true,
     LocalZOrder         = 15,
   })
+  -- SE EUIButton 切 Disabled 会清空 TouchEnabled 且不自动还原，显式开启并配合 set_disabled 保持
+  btnUseHeldItem.TouchEnabled = true
+  btnUseHeldItem.SwallowTouchEnabled = true
+  local rimW = max(2, 3 * scale)
   local imgHeldItemBorder = UiStyle.CreateImage(world, {
     parent       = btnUseHeldItem,
     name         = "img_heldItemBorder",
-    image        = STYLE.ASSET_SLOT_WOOD_BDR,
+    image        = STYLE.ASSET_SOLID,
+    color        = STYLE.ICE_CARD_BG_COLOR,
     stretchArea  = STYLE.SA_CARD,
     x            = itemW * 0.5,
     y            = itemH * 0.5,
-    w            = itemW,
-    h            = itemH,
+    w            = max(1, itemW - 2 * rimW),
+    h            = max(1, itemH - 2 * rimW),
     touchEnabled = false,
-    zOrder       = 2,
+    zOrder       = 0,
   }, api)
   local imgHeldItemIcon = UiStyle.CreateImage(world, {
     parent       = btnUseHeldItem,
@@ -118,6 +116,8 @@ function HudItemMiniboardSection:init(opts)
     h            = 34 * scale,
     fontSize     = scale_font(STYLE.FONT_BODY, scale),
     textColor    = STYLE.BTN_DISABLED_TXT_COLOR,
+    outlineEnabled = true,
+    outlineColor = STYLE.ICE_OUTLINE_COLOR,
     touchEnabled = false,
     zOrder       = 3,
   }, api)
@@ -145,8 +145,11 @@ function HudItemMiniboardSection:init(opts)
     w            = keyBadgeW,
     h            = keyBadgeH,
     fontSize     = scale_font(STYLE.FONT_MICRO, scale),
-    textColor    = STYLE.TXT_ON_ACCENT_COLOR,
+    textColor    = STYLE.ICE_SNOW_TEXT_COLOR,
+    outlineEnabled = true,
+    outlineColor = STYLE.ICE_OUTLINE_COLOR,
     touchEnabled = false,
+    zOrder       = 2,
   }, api)
 
   local lockBadgeW, lockBadgeH = 112 * scale, 28 * scale
@@ -173,10 +176,13 @@ function HudItemMiniboardSection:init(opts)
     w            = lockBadgeW,
     h            = lockBadgeH,
     fontSize     = scale_font(STYLE.FONT_MICRO, scale),
-    textColor    = STYLE.PARCHMENT_BG_COLOR,
+    textColor    = STYLE.ICE_SNOW_TEXT_COLOR,
+    outlineEnabled = true,
+    outlineColor = STYLE.ICE_OUTLINE_COLOR,
     touchEnabled = false,
   }, api)
 
+  UiStyle.BindPressScale(btnUseHeldItem, self.conns, api, 0.94)
   bind_conn(self.conns, btnUseHeldItem.OnClicked, function(player)
     if onUseHeldItem then
       pcall(onUseHeldItem, player)
@@ -206,7 +212,7 @@ function HudItemMiniboardSection:init(opts)
     parent       = parent,
     name         = "panel_miniBoard",
     image        = STYLE.ASSET_SOLID,
-    color        = STYLE.WOOD_OUTER_COLOR,
+    color        = STYLE.ICE_CYAN_BORDER_COLOR,
     stretchArea  = STYLE.SA_PANEL,
     x            = hud.miniBoardCenter.x,
     y            = hud.miniBoardCenter.y,
@@ -223,8 +229,9 @@ function HudItemMiniboardSection:init(opts)
     y            = mbH * 0.5,
     w            = mbInnerW,
     h            = mbInnerH,
-    color        = STYLE.WOOD_MID_COLOR,
-    pressColor   = STYLE.PARCHMENT_INSET_COLOR,
+    color        = STYLE.ICE_DEEP_BG_COLOR,
+    pressColor   = STYLE.ICE_DEEP_MID_COLOR,
+    pressScale   = 0.96,
     stretchArea  = STYLE.SA_PANEL,
     touchEnabled = true,
     swallowTouch = true,
@@ -256,7 +263,10 @@ function HudItemMiniboardSection:init(opts)
     w            = 168 * scale,
     h            = 26 * scale,
     fontSize     = scale_font(STYLE.FONT_MICRO, scale),
-    textColor    = STYLE.TXT_INK_COLOR,
+    textColor    = STYLE.ICE_SNOW_TEXT_COLOR,
+    outlineEnabled = true,
+    outlineColor   = STYLE.ICE_OUTLINE_COLOR,
+    outlineWidth   = 2,
     hAlign       = hAlignLeft,
     touchEnabled = false,
   }, api)
@@ -269,12 +279,16 @@ function HudItemMiniboardSection:init(opts)
     w            = 80 * scale,
     h            = 26 * scale,
     fontSize     = scale_font(STYLE.FONT_MICRO, scale),
-    textColor    = STYLE.BTN_CTA_BLUE_COLOR,
+    textColor    = STYLE.ICE_GOLD_COLOR,
+    outlineEnabled = true,
+    outlineColor   = STYLE.ICE_OUTLINE_COLOR,
+    outlineWidth   = 2,
     hAlign       = hAlignRight,
     touchEnabled = false,
   }, api)
 
   self.nodes.panel_miniBoard = panelMiniBoard
+  self.cache.miniBoardVisible = true
   self.nodes.btn_openBoards = btnOpenBoards
   self.nodes.img_miniTrophy = imgMiniTrophy
   self.nodes.label_miniTitle = labelMiniTitle
@@ -291,20 +305,23 @@ function HudItemMiniboardSection:init(opts)
       w            = mbInnerW - 16 * scale,
       h            = 25 * scale,
       fontSize     = scale_font(STYLE.FONT_MICRO, scale),
-      textColor    = STYLE.TXT_INK_COLOR,
+      textColor    = STYLE.ICE_SNOW_TEXT_COLOR,
+      outlineEnabled = true,
+      outlineColor   = STYLE.ICE_OUTLINE_COLOR,
+      outlineWidth   = 2,
       hAlign       = hAlignLeft,
       touchEnabled = false,
     }, api)
     self.nodes[rowName] = rowLabel
     self.cache[rowName] = initText
-    self.cache[MINI_ROW_COLOR_KEYS[i]] = color_key(STYLE.TXT_INK_COLOR)
+    self.cache[MINI_ROW_COLOR_KEYS[i]] = color_key(STYLE.ICE_SNOW_TEXT_COLOR)
   end
 
   local bgMiniSelf = UiStyle.CreateImage(world, {
     parent       = btnOpenBoards,
     name         = "bg_miniSelf",
     image        = STYLE.ASSET_SOLID,
-    color        = STYLE.ROW_SELF_BG_COLOR,
+    color        = STYLE.ICE_DEEP_MID_COLOR,
     stretchArea  = STYLE.SA_PANEL,
     x            = mbInnerW * 0.5,
     y            = 18 * scale,
@@ -321,7 +338,10 @@ function HudItemMiniboardSection:init(opts)
     w            = mbInnerW - 18 * scale,
     h            = 28 * scale,
     fontSize     = scale_font(STYLE.FONT_MICRO, scale),
-    textColor    = STYLE.TXT_INK_COLOR,
+    textColor    = STYLE.ICE_SNOW_TEXT_COLOR,
+    outlineEnabled = true,
+    outlineColor   = STYLE.ICE_OUTLINE_COLOR,
+    outlineWidth   = 2,
     hAlign       = hAlignLeft,
     touchEnabled = false,
   }, api)
@@ -342,7 +362,8 @@ function HudItemMiniboardSection:apply_layout(layout, api)
 
   local itemW, itemH = hud.useItemSize.w, hud.useItemSize.h
   set_rect(layoutCache, "btn_useHeldItem", nodes.btn_useHeldItem, hud.useItemCenter.x, hud.useItemCenter.y, itemW, itemH, api)
-  set_rect(layoutCache, "img_heldItemBorder", nodes.img_heldItemBorder, itemW * 0.5, itemH * 0.5, itemW, itemH, api)
+  local rimW = max(2, 3 * scale)
+  set_rect(layoutCache, "img_heldItemBorder", nodes.img_heldItemBorder, itemW * 0.5, itemH * 0.5, max(1, itemW - 2 * rimW), max(1, itemH - 2 * rimW), api)
   set_rect(layoutCache, "img_heldItemIcon", nodes.img_heldItemIcon, itemW * 0.5, itemH * 0.58, itemW * 0.52, itemH * 0.52, api)
   relayout_label(layoutCache, "label_heldItem", nodes.label_heldItem, itemW * 0.5, itemH * 0.19, max(1, itemW - min(10 * scale, itemW * 0.12)), min(34 * scale, itemH * 0.34), fsBody, api)
 
@@ -430,7 +451,7 @@ function HudItemMiniboardSection:update_held_item(hudStats, isDead, stunRemain, 
     cache,
     "heldItemTextColor",
     nodes.label_heldItem,
-    canUse and STYLE.TXT_INK_COLOR or STYLE.BTN_DISABLED_TXT_COLOR,
+    canUse and STYLE.ICE_SNOW_TEXT_COLOR or STYLE.BTN_DISABLED_TXT_COLOR,
     api,
     "TextColor"
   )
@@ -470,18 +491,18 @@ function HudItemMiniboardSection:update_mini_board(leaderState, boardState, loca
       local name = (row.name ~= nil and row.name ~= "") and tostring(row.name) or ("UID:" .. uidStr)
       text = str_format("#%d %s · %d杀", to_int(row.rank, i), name, to_int(row.score, 0))
       if localUidStr and uidStr == localUidStr then
-        textColor = STYLE.CAP_BADGE_COLOR
+        textColor = STYLE.ICE_GOLD_COLOR
       elseif i == 1 then
-        textColor = STYLE.LEADER_RED_COLOR
+        textColor = STYLE.ICE_ORANGE_COLOR
       end
     elseif i == 1 and type(leaderState) == "table" and leaderState.userId ~= nil then
       local uidStr = tostring(leaderState.userId)
       local name = (leaderState.name ~= nil and leaderState.name ~= "") and tostring(leaderState.name) or ("UID:" .. uidStr)
       text = str_format("#1 %s · %d杀", name, to_int(leaderState.killCount, 0))
-      textColor = STYLE.LEADER_RED_COLOR
+      textColor = STYLE.ICE_ORANGE_COLOR
     else
       text = str_format("#%d --", i)
-      textColor = STYLE.TXT_MUTED_COLOR
+      textColor = STYLE.ICE_SNOW_TEXT_COLOR
     end
     set_text(cache, rowName, nodes[rowName], text)
     set_color(cache, MINI_ROW_COLOR_KEYS[i], nodes[rowName], textColor, api, "TextColor")
@@ -491,11 +512,15 @@ function HudItemMiniboardSection:update_mini_board(leaderState, boardState, loca
   if selfRow then
     selfText = str_format("我的排名 #%d · %d杀", to_int(selfRow.rank, 0), to_int(selfRow.score, 0))
   elseif lastHudStats then
-    selfText = str_format("我的战绩: %d杀", to_int(lastHudStats.killCount, 0))
+    selfText = str_format("我的排名: 未上榜 · %d杀", to_int(lastHudStats.killCount, 0))
   else
     selfText = "我的排名: 暂无"
   end
   set_text(cache, "miniSelfText", nodes.label_miniSelf, selfText)
+end
+
+function HudItemMiniboardSection:set_hidden(hidden)
+  set_visible(self.cache, "miniBoardVisible", self.nodes.panel_miniBoard, hidden ~= true)
 end
 
 function HudItemMiniboardSection:destroy()

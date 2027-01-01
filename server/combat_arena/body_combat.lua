@@ -76,19 +76,33 @@ local function compare_body_hits(a, b)
   return a.defStr < b.defStr
 end
 
-function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
+function BodyCombat.step(bodyState, pairsBuf, now, fxEvents, outDamageHits)
   local damaged = {}
   local deaths = {}
+  local damageHits = outDamageHits or {}
+  if outDamageHits then
+    damageHits.n = 0
+  end
   local pairCount = pairsBuf and pairsBuf.count or 0
   if pairCount == 0 then
-    return damaged, deaths
+    return damaged, deaths, outDamageHits, 0
   end
 
   local pairsA = pairsBuf.a
   local pairsB = pairsBuf.b
   local pairsDistSq = pairsBuf.distSq
 
-  local pending = {}
+  local pending = bodyState._pending
+  if not pending then
+    pending = {}
+    bodyState._pending = pending
+  end
+  local pendingPool = bodyState._pendingPool
+  if not pendingPool then
+    pendingPool = {}
+    bodyState._pendingPool = pendingPool
+  end
+  local poolUsed = 0
   local pendingCount = 0
   local hitGuards = bodyState.hitGuards
   local guardDuration = Config.HIT_GUARD_DURATION
@@ -130,15 +144,20 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
           if bestU ~= nil then
             mark_hit_guard(hitGuards, idB, idA, now)
             pendingCount = pendingCount + 1
-            pending[pendingCount] = {
-              atkSnap = sA,
-              defSnap = sB,
-              damage = pA.stats.bladeMaxDur,
-              uHit = bestU,
-              uKey = floor(bestU * 1e9 + 0.5),
-              atkStr = tostring(idA),
-              defStr = tostring(idB),
-            }
+            poolUsed = poolUsed + 1
+            local entry = pendingPool[poolUsed]
+            if not entry then
+              entry = {}
+              pendingPool[poolUsed] = entry
+            end
+            entry.atkSnap = sA
+            entry.defSnap = sB
+            entry.damage = pA.stats.bladeMaxDur
+            entry.uHit = bestU
+            entry.uKey = floor(bestU * 1e9 + 0.5)
+            entry.atkStr = tostring(idA)
+            entry.defStr = tostring(idB)
+            pending[pendingCount] = entry
           end
         end
       end
@@ -156,21 +175,29 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
           if bestU ~= nil then
             mark_hit_guard(hitGuards, idA, idB, now)
             pendingCount = pendingCount + 1
-            pending[pendingCount] = {
-              atkSnap = sB,
-              defSnap = sA,
-              damage = pB.stats.bladeMaxDur,
-              uHit = bestU,
-              uKey = floor(bestU * 1e9 + 0.5),
-              atkStr = tostring(idB),
-              defStr = tostring(idA),
-            }
+            poolUsed = poolUsed + 1
+            local entry = pendingPool[poolUsed]
+            if not entry then
+              entry = {}
+              pendingPool[poolUsed] = entry
+            end
+            entry.atkSnap = sB
+            entry.defSnap = sA
+            entry.damage = pB.stats.bladeMaxDur
+            entry.uHit = bestU
+            entry.uKey = floor(bestU * 1e9 + 0.5)
+            entry.atkStr = tostring(idB)
+            entry.defStr = tostring(idA)
+            pending[pendingCount] = entry
           end
         end
       end
     end
   end
 
+  for i = #pending, pendingCount + 1, -1 do
+    pending[i] = nil
+  end
   if pendingCount == 0 then
     return damaged, deaths
   end
@@ -180,6 +207,7 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
 
   local killerByVictim = {}
   local deathCount = 0
+  local damageHitCount = 0
   for i = 1, pendingCount do
     local h = pending[i]
     local def = h.defSnap.player
@@ -188,6 +216,21 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
     if nextHp < 0 then nextHp = 0 end
     def.health = nextHp
     damaged[def.userId] = true
+    local actualDamage = prevHp - nextHp
+    if actualDamage > 0 then
+      damageHitCount = damageHitCount + 1
+      local hitRec
+      if outDamageHits then
+        hitRec = damageHits[damageHitCount]
+      end
+      if not hitRec then
+        hitRec = {}
+      end
+      damageHits[damageHitCount] = hitRec
+      hitRec.attackerId = h.atkSnap.userId
+      hitRec.victimId = def.userId
+      hitRec.damage = actualDamage
+    end
 
     if fxEvents then
       local dx = h.defSnap.x - h.atkSnap.x
@@ -238,7 +281,16 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
     end
   end
 
-  return damaged, deaths
+  if outDamageHits then
+    damageHits.n = damageHitCount
+  end
+  for i = 1, pendingCount do
+    local entry = pending[i]
+    entry.atkSnap = nil
+    entry.defSnap = nil
+    pending[i] = nil
+  end
+  return damaged, deaths, damageHits, damageHitCount
 end
 
 return BodyCombat

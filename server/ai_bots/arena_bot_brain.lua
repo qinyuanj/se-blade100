@@ -7,6 +7,7 @@ local AiPerception = require("server.ai_bots.ai_perception")
 local AiIntentScorer = require("server.ai_bots.ai_intent_scorer")
 local AiSteering = require("server.ai_bots.ai_steering")
 local AiItemPolicy = require("server.ai_bots.ai_item_policy")
+local AiSkillPolicy = require("server.ai_bots.ai_skill_policy")
 
 local ArenaBotBrain = {}
 
@@ -239,6 +240,14 @@ function ArenaBotBrain.create_state(botUid, tierId, archetypeId, rng)
       castDirX = 0.0,
       castDirZ = 0.0,
     },
+    skillRngState = 0,
+    skillNextDecisionAt = 0.0,
+    skillNextEvalAt = 0.0,
+    skillLodLevel = -1,
+    pendingSkillId = false,
+    pendingSkillAt = 0.0,
+    pendingSkillTargetUid = false,
+    pendingSkillMisjudge = false,
   }
 end
 
@@ -1096,6 +1105,7 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
   if not botSnap then
     abort_climb(aiState)
     abort_gap(aiState)
+    AiSkillPolicy.clear_pending(aiState)
     return nil
   end
   if worldView == nil then
@@ -1128,6 +1138,7 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
     out.castItem = false
     out.castDirX = 0.0
     out.castDirZ = 0.0
+    AiSkillPolicy.clear_pending(aiState)
     aiState.lastThinkTime = tNow
     return out
   end
@@ -1293,6 +1304,8 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
       aiState.lastItemCastTime = tNow
     end
   end
+
+  AiSkillPolicy.consider(bot, perception, tier, lod, tNow, aiState)
 
   record_facing(bot, aiState, moveX, moveZ, stopMove)
 

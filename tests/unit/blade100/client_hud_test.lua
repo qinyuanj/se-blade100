@@ -465,8 +465,8 @@ describe("blade100 client visual tiers & HUD controller", function()
     local btnCharm = byName["btn_shop_" .. Config.GOODS_ID.RESPAWN_CHARM]
     local btnPermCnt = byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT]
     local btnKeep = byName["btn_shop_" .. Config.GOODS_ID.KEEP_RESPAWN]
-    assert.are.equal("已购满", byName["label_shopBtn_" .. Config.GOODS_ID.PERM_LV].Text)
-    assert.are.equal("已购满", byName["label_shopBtn_" .. Config.GOODS_ID.RESPAWN_CHARM].Text)
+    assert.are.equal("MAX", byName["label_shopBtn_" .. Config.GOODS_ID.PERM_LV].Text)
+    assert.are.equal("MAX", byName["label_shopBtn_" .. Config.GOODS_ID.RESPAWN_CHARM].Text)
     assert.are.equal("购买", byName["label_shopBtn_" .. Config.GOODS_ID.PERM_CNT].Text)
     assert.are.equal("EUIImage", btnKeep.ClassName)
 
@@ -481,13 +481,19 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal("已达购买上限，无法重复购买", byName.label_whiteTip.Text)
 
     btnPermCnt.OnClicked:Fire(localPlayer)
+    byName.btn_shopDetailConfirm.OnClicked:Fire(localPlayer)
     assert.are.equal(1, #purchasePanels)
     assert.are.equal(Config.GOODS_ID.PERM_CNT, purchasePanels[1].goodsId)
 
     btnKeep.OnClicked:Fire(localPlayer)
-    assert.are.equal(2, #sentIntents)
-    assert.are.equal(Config.INTENT_KIND.PAUSE_RESPAWN_TIMER, sentIntents[2].kind)
-    assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, sentIntents[2].goodsId)
+    local pauseIntents = {}
+    for _, intent in ipairs(sentIntents) do
+      if intent.kind == Config.INTENT_KIND.PAUSE_RESPAWN_TIMER then
+        pauseIntents[#pauseIntents + 1] = intent
+      end
+    end
+    assert.are.equal(1, #pauseIntents, "详情确认与追加购买不重复发起 PAUSE")
+    assert.are.equal(Config.GOODS_ID.PERM_CNT, pauseIntents[1].goodsId, "打开详情即发起一次暂停")
     assert.are.equal(2, #purchasePanels)
     assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, purchasePanels[2].goodsId)
 
@@ -524,21 +530,35 @@ describe("blade100 client visual tiers & HUD controller", function()
       permRespawnCharmCount = 0,
       caps = {},
     })
-    local panelStatHp = byName.panel_stat_hp
+    byName.btn_statsToggle.OnClicked:Fire(localPlayer)
+    assert.is_true(byName.panel_statsGrid.Visible)
     local panelStatHpInner = byName.panel_stat_hp_inner
+    local rowStatHp = byName.btn_statRow_hp
+    local plusStatHp = byName.btn_statPlus_hp
     local UiStyle = require("client.ui_kit.api").UiStyle
-    assert.is_true(panelStatHp.TouchEnabled)
-    panelStatHp.OnTouchBegan:Fire(localPlayer)
-    assert.are.equal(UiStyle.STYLE.PARCHMENT_INSET_COLOR.r, panelStatHpInner.Color.r)
-    panelStatHp.OnTouchEnded:Fire(localPlayer)
-    assert.are.equal(UiStyle.STYLE.PARCHMENT_BG_COLOR.r, panelStatHpInner.Color.r)
-    panelStatHp.OnClicked:Fire(localPlayer)
+    assert.is_true(rowStatHp.TouchEnabled)
+    assert.is_true(plusStatHp.TouchEnabled)
+    rowStatHp.OnTouchBegan:Fire(localPlayer)
+    assert.are.equal(UiStyle.STYLE.ICE_CARD_PRESS_COLOR.r, panelStatHpInner.Color.r)
+    rowStatHp.OnTouchEnded:Fire(localPlayer)
+    assert.are.equal(UiStyle.STYLE.ICE_CARD_BG_COLOR.r, panelStatHpInner.Color.r)
+    rowStatHp.OnClicked:Fire(localPlayer)
+    assert.are.equal(2, #purchasePanels)
+    assert.is_false(byName.panel_statDetail.Visible)
+    plusStatHp.OnClicked:Fire(localPlayer)
+    assert.is_true(byName.panel_statDetail.Visible)
+    assert.are.equal(2, #purchasePanels)
+    byName.btn_statDetailConfirm.OnClicked:Fire(localPlayer)
     assert.are.equal(3, #purchasePanels)
     assert.are.equal(Config.GOODS_ID.PERM_HP, purchasePanels[3].goodsId)
+    byName.btn_statDetailCancel.OnClicked:Fire(localPlayer)
 
-    byName.panel_stat_lv.OnClicked:Fire(localPlayer)
+    assert.are.equal("MAX", byName.label_statPlus_lv.Text)
+    byName.btn_statPlus_lv.OnClicked:Fire(localPlayer)
     assert.are.equal(3, #purchasePanels)
-    assert.are.equal("已达购买上限，无法重复购买", byName.label_whiteTip.Text)
+    assert.is_false(byName.panel_statDetail.Visible)
+    byName.btn_statsToggle.OnClicked:Fire(localPlayer)
+    assert.is_false(byName.panel_statsGrid.Visible)
 
     serverTime = 14.1
     frameSignal:Fire()
@@ -1012,7 +1032,7 @@ describe("blade100 client visual tiers & HUD controller", function()
     hud:destroy()
   end)
 
-  it("支付暂停期间购买非复活商城商品会先自动发 CancelRespawnPause，再拉起立即复活则保持暂停", function()
+  it("支付暂停期间购买非复活商城商品不得提前取消暂停，再拉起立即复活也不重复叠加暂停", function()
     local commands = {}
     local hud = HudController.new({
       localUserId = "p1",
@@ -1038,16 +1058,25 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.is_true(hud:request_buy_shop_item(Config.GOODS_ID.KEEP_RESPAWN))
     assert.are.equal(2, #commands)
     assert.are.equal("send_intent", commands[1].kind)
-    assert.are.equal(Config.INTENT_KIND.PAUSE_RESPAWN_TIMER, commands[1].payload.kind)
+    assert.is_true(commands[1].payload.kind == Config.INTENT_KIND.PAUSE_RESPAWN_TIMER
+      or commands[1].payload.kind == Config.INTENT_KIND.SYNC_SHOP_HOLDS)
+    assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, commands[1].payload.goodsId or commands[1].payload.paymentGoodsId)
     assert.are.equal("prompt_goods", commands[2].kind)
     assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, commands[2].goodsId)
 
     assert.is_true(hud:request_buy_shop_item(Config.GOODS_ID.PERM_LV))
-    assert.are.equal(4, #commands)
-    assert.are.equal("send_intent", commands[3].kind)
-    assert.are.equal(Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE, commands[3].payload.kind)
-    assert.are.equal("prompt_goods", commands[4].kind)
-    assert.are.equal(Config.GOODS_ID.PERM_LV, commands[4].goodsId)
+    local pauseCount, cancelCount = 0, 0
+    for _, cmd in ipairs(commands) do
+      if cmd.kind == "send_intent" and cmd.payload.kind == Config.INTENT_KIND.PAUSE_RESPAWN_TIMER then
+        pauseCount = pauseCount + 1
+      elseif cmd.kind == "send_intent" and cmd.payload.kind == Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE then
+        cancelCount = cancelCount + 1
+      end
+    end
+    assert.are.equal(0, pauseCount, "已处于服务端支付暂停时不叠加 PAUSE")
+    assert.are.equal(0, cancelCount, "支付暂停期间买非复活商品不提前取消暂停")
+    assert.are.equal("prompt_goods", commands[#commands].kind)
+    assert.are.equal(Config.GOODS_ID.PERM_LV, commands[#commands].goodsId)
 
     hud:destroy()
   end)

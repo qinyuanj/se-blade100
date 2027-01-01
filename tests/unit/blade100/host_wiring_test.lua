@@ -95,8 +95,11 @@ describe("host SE 引擎适配连线", function()
 
     local stateEv = driver.get_remote_event("Blade100_State")
     assert.is_not_nil(stateEv)
-    assert.are.equal(1, #stateEv.sentClient)
+    assert.are.equal(2, #stateEv.sentClient, "默认进房须只下发一次 HUD 与一次教学进度")
     assert.are.equal("hud_stats", stateEv.sentClient[1].args.kind)
+    assert.are.equal("tutorial_progress", stateEv.sentClient[2].args.kind)
+    assert.are.equal("move", stateEv.sentClient[2].args.step)
+    assert.is_true(stateEv.sentClient[2].args.active)
 
     for _ = 1, 60 do
       driver.tick(1 / 30)
@@ -128,7 +131,7 @@ describe("host SE 引擎适配连线", function()
         error("unexpected unitType: " .. tostring(u.unitType))
       end
     end
-    assert.are.equal(23, #renderUnits)
+    assert.are.equal(24, #renderUnits)
     assert.is_true(sawNormal and rareCount > 0)
     if Config.ICE_RARE_EFFECT_ID and Config.ICE_RARE_EFFECT_ID ~= "" then
       assert.are.equal(rareCount, #effectUnits)
@@ -441,6 +444,7 @@ describe("host SE 引擎适配连线", function()
     local excludedCountBefore = #excludedBefore
 
     local player, char = driver.add_player("uRay", "Ray")
+    session.runtime:on_intent("uRay", { kind = Config.INTENT_KIND.SKIP_TUTORIAL })
     world.raycast_static(2.0, 4.0, 2.0, 0.0, -2.0, 0.0)
     assert.are.equal(3, #paramsByCall)
     assert.are.equal(excludedCountBefore + 1, #paramsByCall[3].FilterDescendantsInstances)

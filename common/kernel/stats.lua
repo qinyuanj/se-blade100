@@ -1,4 +1,5 @@
 local Config = require("common.kernel.config")
+local BladeSkillMath = require("common.kernel.blade_skill_math")
 
 local Stats = {}
 
@@ -126,11 +127,37 @@ function Stats.compute(permStats, runStats, isSlowed, isRedName, isSpeedBoosted)
     bladeSpeedDeg = bladeSpeedDeg,
     bladeSpeedRad = math.rad(bladeSpeedDeg),
     bladeLength = bladeLength,
+    baseBladeLength = bladeLength,
     walkSpeed = walkSpeed,
     moveSteps = moveSteps,
     maxHealth = maxHealth,
     bodyRadius = Config.BODY_RADIUS * (isRedName == true and Config.RED_NAME_SCALE or 1.0),
   }
+end
+
+-- 把刀阵扩张包络叠加到基础刀长上；baseBladeLength 由 Stats.compute 维护，避免加成叠加污染
+function Stats.sync_effective_blade_length(player, now)
+  if not player or not player.stats then
+    return nil
+  end
+  local stats = player.stats
+  local base = stats.baseBladeLength
+  if type(base) ~= "number" then
+    local fresh = Stats.compute(
+      player.permStats,
+      player.runStats,
+      ((player.slowEnd or 0.0) > (now or 0.0)),
+      player.isRedName == true,
+      ((player.speedBoostEnd or 0.0) > (now or 0.0))
+    )
+    base = fresh.bladeLength
+    stats.baseBladeLength = base
+  end
+  local bonus = Config.BLADE_EXPAND_BONUS_LENGTH * BladeSkillMath.expand_factor(player, now or 0.0)
+  local defenseFactor = BladeSkillMath.defense_factor(player, now or 0.0)
+  local defenseScale = 1.0 - (1.0 - Config.BLADE_DEFENSE_LENGTH_RATIO) * defenseFactor
+  stats.bladeLength = (base + bonus) * defenseScale
+  return stats.bladeLength, base
 end
 
 function Stats.refill_blades(player)
@@ -188,17 +215,7 @@ function Stats.repair_one_blade(player)
 end
 
 function Stats.count_alive_blades(player)
-  local alive = 0
-  if not player or not player.blades or not player.stats then
-    return 0
-  end
-  for i = 1, player.stats.bladeCount do
-    local dur = player.blades[i]
-    if dur and dur > 0 then
-      alive = alive + 1
-    end
-  end
-  return alive
+  return BladeSkillMath.count_alive_blades(player)
 end
 
 local function is_upgrade_capped(player, upgradeType)
@@ -212,7 +229,8 @@ local function is_upgrade_capped(player, upgradeType)
   elseif upgradeType == ut.BLADE_SPEED then
     return player.stats.bladeSpeedDeg >= Config.MAX_BLADE_SPEED_DEG
   elseif upgradeType == ut.BLADE_LENGTH then
-    return player.stats.bladeLength >= Config.MAX_BLADE_LENGTH
+    local baseLength = player.stats.baseBladeLength or player.stats.bladeLength
+    return baseLength >= Config.MAX_BLADE_LENGTH
   elseif upgradeType == ut.WALK_SPEED then
     return ((perm.move or 0) + (run.move or 0)) >= Config.MAX_MOVE_STEPS
   elseif upgradeType == ut.MAX_HEALTH then
@@ -256,6 +274,10 @@ function Stats.apply_invulnerable_state(player, duration, now, opts)
   local purifiedStun = ((player.stunEnd or 0.0) - TIME_EPS) > tNow
   local purifiedSlow = ((player.slowEnd or 0.0) - TIME_EPS) > tNow
   player.protectedEnd = 0.0
+  player.teleportProtectedEnd = 0.0
+  if player.tutorial then
+    player.tutorial.protectionRemain = 0.0
+  end
   player.stunEnd = 0.0
   player.slowEnd = 0.0
   if cfg.recomputeStats ~= false then
@@ -277,6 +299,7 @@ function Stats.apply_speed_boost_state(player, now, duration)
   local isSlowed = ((player.slowEnd or 0.0) - TIME_EPS) > tNow
   local isSpeedBoosted = ((player.speedBoostEnd or 0.0) - TIME_EPS) > tNow
   player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName, isSpeedBoosted)
+  Stats.sync_effective_blade_length(player, tNow)
   return {
     speedBoostEnd = player.speedBoostEnd,
     duration = dur,

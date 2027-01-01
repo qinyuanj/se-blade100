@@ -6,6 +6,8 @@ local HudSurvivalSection      = require("client.hud.hud_survival_section")
 local HudStatsSection         = require("client.hud.hud_stats_section")
 local HudItemMiniboardSection = require("client.hud.hud_item_miniboard_section")
 local HudFeedbackArrowSection = require("client.hud.hud_feedback_arrow_section")
+local HudTutorialSection      = require("client.hud.hud_tutorial_section")
+local HudSkillSection        = require("client.hud.hud_skill_section")
 
 local build_api = EuiPrimitives.build_api
 local resolve_resolution = EuiPrimitives.resolve_resolution
@@ -39,6 +41,7 @@ function UiHudView.new()
   self._localUserId = nil
   self._eventGate = nil
   self._combatHudSuppressed = false
+  self._tutorialActive = false
   self.lastHudStats = nil
   self._hudEndInvulnerable = nil
   self._hudEndProtected = nil
@@ -48,6 +51,8 @@ function UiHudView.new()
   self._stats = HudStatsSection.new()
   self._itemMiniboard = HudItemMiniboardSection.new()
   self._feedbackArrow = HudFeedbackArrowSection.new()
+  self._tutorial = HudTutorialSection.new()
+  self._skill = HudSkillSection.new()
   return self
 end
 
@@ -76,13 +81,14 @@ function UiHudView:Init(ctx)
   self._layoutCache = {}
   self._localUserId = ctx.localUserId
   self._combatHudSuppressed = false
+  self._tutorialActive = false
   self.lastHudStats = nil
   self._hudEndInvulnerable = nil
   self._hudEndProtected = nil
   self._fctDead = false
   self._fctLifeId = nil
 
-  local panelCombatHud = world:CreateUnit("EUILayout", {
+  local panelCombatHud = EuiPrimitives.create_unit(world, "EUILayout", {
     Parent              = rootNode,
     Name                = "panel_combatHud",
     Position            = UiStyle.ToVector2(api, layout.sw * 0.5, layout.sh * 0.5),
@@ -105,6 +111,12 @@ function UiHudView:Init(ctx)
     parent   = panelCombatHud,
     api      = api,
     layout   = layout,
+    getGoodsQuote = function(goodsId)
+      if self.ctx and self.ctx.getGoodsQuote then
+        return self.ctx.getGoodsQuote(goodsId)
+      end
+      return nil
+    end,
     onToggle = function()
       self:ToggleStatsExpanded()
     end,
@@ -145,11 +157,47 @@ function UiHudView:Init(ctx)
       end
     end,
   })
+  local tutorialNodes = self._tutorial:init({
+    world    = world,
+    parent   = panelCombatHud,
+    api      = api,
+    layout   = layout,
+    getLocalPosition = ctx.getLocalPosition,
+    projectWorldToUi = ctx.projectWorldToUi,
+    onSkip   = function()
+      if self.ctx and self.ctx.onSkipTutorial then
+        self.ctx.onSkipTutorial()
+      end
+    end,
+    onRelearn = function()
+      if self.ctx and self.ctx.onRelearnTutorial then
+        self.ctx.onRelearnTutorial()
+      end
+    end,
+  })
+  local skillNodes = self._skill:init({
+    world = world,
+    parent = panelCombatHud,
+    api = api,
+    layout = layout,
+    onUseBladeExpand = function()
+      if self.ctx and self.ctx.onUseBladeExpand then
+        self.ctx.onUseBladeExpand()
+      end
+    end,
+    onUseBladeDefense = function()
+      if self.ctx and self.ctx.onUseBladeDefense then
+        self.ctx.onUseBladeDefense()
+      end
+    end,
+  })
 
   register_section_nodes(self.nodes, survivalNodes)
   register_section_nodes(self.nodes, statsNodes)
   register_section_nodes(self.nodes, itemMiniNodes)
   register_section_nodes(self.nodes, feedbackArrowNodes)
+  register_section_nodes(self.nodes, tutorialNodes)
+  register_section_nodes(self.nodes, skillNodes)
 
   self.initialized = true
   self:ApplyLayout(layout)
@@ -159,7 +207,9 @@ end
 function UiHudView:Destroy()
   self._stats:destroy()
   self._itemMiniboard:destroy()
+  self._skill:destroy()
   self._feedbackArrow:destroy()
+  self._tutorial:destroy()
   self._survival:destroy()
 
   local rootPanel = self.nodes and self.nodes.panel_combatHud or nil
@@ -179,6 +229,7 @@ function UiHudView:Destroy()
   self._localUserId = nil
   self._eventGate = nil
   self._combatHudSuppressed = false
+  self._tutorialActive = false
   self.lastHudStats = nil
   self._hudEndInvulnerable = nil
   self._hudEndProtected = nil
@@ -241,8 +292,9 @@ function UiHudView:UpdateHud(hudStats, maskOverride, now)
   end
   local bladeLevel, bladeCount, resolvedHpMaxInt, isDead, stunRemain =
     self._survival:update(hudStats, maskOverride, hpPct, hpCurInt, hpMaxInt, self.layout, self.api, capsules, now)
-  self._stats:update(hudStats, bladeLevel, bladeCount, resolvedHpMaxInt, self.api)
+  self._stats:update(hudStats, bladeLevel, bladeCount, resolvedHpMaxInt, self.api, now)
   self._itemMiniboard:update_held_item(hudStats, isDead, stunRemain, self.api)
+  self._skill:update(hudStats, now, self.api)
 end
 
 UiHudView.UpdateStats = UiHudView.UpdateHud
@@ -307,12 +359,16 @@ function UiHudView:PushFxEvent(ev, localUserId, now, worldDecided, sourceSuppres
     end
   end
   self._feedbackArrow:push_fx_event(ev, effLocalId, now, self.api, sourceSuppressed)
+  self._survival:push_fx_event(ev, effLocalId, now)
 end
 
 UiHudView.OnCombatFx = UiHudView.PushFxEvent
 
 function UiHudView:SetStatsExpanded(expanded)
   if not self.initialized then
+    return false
+  end
+  if self._tutorialActive then
     return false
   end
   return self._stats:set_expanded(expanded)
@@ -324,6 +380,20 @@ end
 
 function UiHudView:IsStatsExpanded()
   return self._stats:is_expanded()
+end
+
+function UiHudView:UpdateTutorial(state, now)
+  if not self.initialized then
+    return
+  end
+  local active = type(state) == "table" and state.active == true and state.hintOnly ~= true
+  if active ~= self._tutorialActive then
+    self._tutorialActive = active
+    self._stats:set_suppressed(active)
+    self._itemMiniboard:set_hidden(active)
+  end
+  self._tutorial:update(state, now)
+  self._skill:update_hint(state, now, self.api)
 end
 
 function UiHudView:SetCombatHudSuppressed(suppressed)
@@ -364,6 +434,8 @@ function UiHudView:ApplyLayout(layoutOrSw, sh, deferFctPosition)
   self._stats:apply_layout(layout, self.api)
   self._itemMiniboard:apply_layout(layout, self.api)
   self._feedbackArrow:apply_layout(layout, oldSw, oldSh, self.api, deferFctPosition)
+  self._tutorial:apply_layout(layout, self.api)
+  self._skill:apply_layout(layout, self.api)
   return true
 end
 
@@ -374,6 +446,10 @@ function UiHudView:Step(now, dt)
     return
   end
   self._feedbackArrow:step(now, dt, self.api)
+  self._tutorial:step(now, dt)
+  self._survival:step(now, dt, self.api)
+  self._skill:step(now, self.api)
+  self._stats:step(now)
 end
 
 return UiHudView

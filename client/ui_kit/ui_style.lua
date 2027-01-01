@@ -38,6 +38,10 @@ UiStyle.BLADE_DUR_MIN_FILL_PX = 2
 UiStyle.BLADE_DUR_LOW_RATIO = 0.25
 UiStyle.HUD_REFORGE_PULSE_PERIOD_SEC = 1.0
 UiStyle.HUD_REFORGE_DEPTH = 0.22
+UiStyle.HUD_SELF_HEALTH_BREATH_PERIOD_SEC = 1.0
+UiStyle.HUD_SELF_HEALTH_BREATH_DEPTH = 0.28
+UiStyle.HUD_SELF_HEALTH_FEEDBACK_SEC = 0.9
+UiStyle.HUD_SELF_HEALTH_NEW_BLADE_FX_SEC = 0.55
 
 local STYLE = {
   WOOD_OUTER_COLOR      = make_color(198, 210, 227, 255),
@@ -70,6 +74,14 @@ local STYLE = {
   HUD_HP_FILL_COLOR     = make_color(255, 66, 75, 255),
   HUD_HP_GHOST_COLOR    = make_color(112, 74, 48, 235),
   HP_RING_BG_COLOR      = make_color(38, 50, 66, 255),
+  HUD_SELF_HEALTH_BORDER_COLOR = make_color(8, 16, 28, 255),
+  HUD_SELF_HEALTH_TRACK_COLOR  = make_color(20, 45, 82, 255),
+  HUD_SELF_HEALTH_GREEN_COLOR  = make_color(81, 232, 132, 255),
+  HUD_SELF_HEALTH_YELLOW_COLOR = make_color(255, 211, 78, 255),
+  HUD_SELF_HEALTH_RED_COLOR    = make_color(255, 73, 92, 255),
+  HUD_SELF_HEALTH_GHOST_COLOR  = make_color(244, 252, 255, 240),
+  HUD_SELF_HEALTH_TEXT_COLOR   = make_color(244, 252, 255, 255),
+  HUD_SELF_HEALTH_COUNTS_BG_COLOR = make_color(18, 55, 90, 200),
   HUD_CENTER_BG_COLOR   = make_color(14, 22, 32, 224),
   HUD_TXT_STRONG_COLOR  = make_color(234, 246, 255, 255),
   HUD_TXT_DIM_COLOR     = make_color(143, 169, 184, 255),
@@ -89,7 +101,23 @@ local STYLE = {
   BTN_CTA_BLUE_PRESS    = make_color(41, 102, 168, 255),
   BTN_DISABLED_BG_COLOR = make_color(140, 125, 107, 255),
   BTN_DISABLED_TXT_COLOR= make_color(213, 202, 184, 255),
-  ROW_SELF_BG_COLOR     = make_color(255, 241, 196, 255),
+  ROW_SELF_BG_COLOR     = make_color(38, 84, 138, 255),
+
+  -- #237 竞技主题色板（深海蓝底、青色亮边、雪白文字与深色描边）
+  ICE_DEEP_BG_COLOR         = make_color(20, 45, 82, 255),
+  ICE_CARD_BG_COLOR         = make_color(20, 45, 82, 232),
+  ICE_DEEP_MID_COLOR        = make_color(32, 70, 118, 255),
+  ICE_CARD_PRESS_COLOR      = make_color(32, 70, 118, 245),
+  ICE_CYAN_BORDER_COLOR     = make_color(85, 206, 255, 255),
+  ICE_SNOW_TEXT_COLOR       = make_color(244, 252, 255, 255),
+  ICE_OUTLINE_COLOR         = make_color(8, 20, 40, 255),
+  ICE_ORANGE_COLOR          = make_color(255, 145, 61, 255),
+  ICE_ORANGE_PRESS_COLOR    = make_color(214, 108, 36, 255),
+  ICE_GOLD_COLOR            = make_color(255, 211, 78, 255),
+  ICE_LIFE_GREEN_COLOR      = make_color(81, 232, 132, 255),
+  ICE_DANGER_RED_COLOR      = make_color(255, 73, 92, 255),
+  ICE_ROW_ALT_BG_COLOR      = make_color(30, 62, 108, 255),
+  ICE_SCRIM_COLOR           = make_color(10, 26, 52, 255),
 
   LOSS_CARD_BG_COLOR          = make_color(255, 244, 240, 255),
   LOSS_CARD_BORDER_COLOR      = make_color(224, 107, 92, 255),
@@ -499,7 +527,7 @@ function UiStyle.CreateLabel(world, opts, api)
     end
   end
 
-  return world:CreateUnit("EUITextLabel", desc)
+  return EuiPrimitives.create_unit(world, "EUITextLabel", desc)
 end
 
 function UiStyle.CreateColorBtn(world, opts, api)
@@ -534,7 +562,7 @@ function UiStyle.CreateColorBtn(world, opts, api)
     desc.LocalZOrder = opts.zOrder
   end
 
-  local root = world:CreateUnit("EUIImage", desc)
+  local root = EuiPrimitives.create_unit(world, "EUIImage", desc)
   local label = nil
   if opts.text ~= nil then
     label = UiStyle.CreateLabel(world, {
@@ -551,19 +579,37 @@ function UiStyle.CreateColorBtn(world, opts, api)
       hAlign       = opts.hAlign,
       vAlign       = opts.vAlign,
       touchEnabled = false,
+      outlineEnabled = opts.outlineEnabled,
+      outlineColor   = opts.outlineColor,
+      outlineWidth   = opts.outlineWidth,
     }, resolved)
   end
 
   local conns = {}
+  local pressScale = type(opts.pressScale) == "number" and opts.pressScale or nil
   local state = { disabled = isDisabled, normal = normalColor, press = pressColor, dis = disabledColor }
+
+  local function set_press_scale(scaleVal)
+    if not pressScale then
+      return
+    end
+    pcall(function()
+      local vec3Api = resolved.Vector3
+      if vec3Api and vec3Api.New then
+        root.Scale = vec3Api.New(scaleVal, scaleVal, 1)
+      end
+    end)
+  end
 
   bind_signal(root.OnTouchBegan, function()
     if not state.disabled then
       root.Color = state.press
+      set_press_scale(pressScale)
     end
   end, conns)
   bind_signal(root.OnTouchEnded, function()
     root.Color = state.disabled and state.dis or state.normal
+    set_press_scale(1)
   end, conns)
 
   if opts.onClick then
@@ -589,8 +635,34 @@ function UiStyle.CreateColorBtn(world, opts, api)
   function handle.setDisabled(disabled)
     state.disabled = (disabled == true)
     root.Color = state.disabled and state.dis or state.normal
+    if state.disabled then
+      set_press_scale(1)
+    end
   end
   return handle
+end
+
+function UiStyle.BindPressScale(node, conns, api, pressScale)
+  if not node or type(pressScale) ~= "number" then
+    return
+  end
+  local resolved = resolve_api(api)
+  local function applyScale(scaleVal)
+    pcall(function()
+      local vec3Api = resolved.Vector3
+      if vec3Api and vec3Api.New then
+        node.Scale = vec3Api.New(scaleVal, scaleVal, 1)
+      end
+    end)
+  end
+  bind_signal(node.OnTouchBegan, function()
+    if not node.Disabled then
+      applyScale(pressScale)
+    end
+  end, conns)
+  bind_signal(node.OnTouchEnded, function()
+    applyScale(1)
+  end, conns)
 end
 
 local function compute_modal_close_geom(w, h, pad, scale, explicitSize)
@@ -624,7 +696,7 @@ function UiStyle.CreateModalShell(world, opts, api)
   local titleW = math.max(1, w - closeSize * 2 - pad * 2)
 
   -- 根节点使用不透明 EUILayout，将半透明 scrim 与实体 panel 拆为兄弟节点，避免父节点 Opacity 级联透底
-  local mask = world:CreateUnit("EUILayout", {
+  local mask = EuiPrimitives.create_unit(world, "EUILayout", {
     Parent              = opts.parent,
     Name                = opts.maskName or ("mask_" .. baseName),
     Position            = to_vec2(resolved, sw * 0.5, sh * 0.5),
@@ -637,7 +709,8 @@ function UiStyle.CreateModalShell(world, opts, api)
   })
 
   local scrimOpacity = opts.scrimOpacity ~= nil and opts.scrimOpacity or STYLE.MASK_OVERLAY_OPACITY
-  local scrim = world:CreateUnit("EUIImage", {
+  local scrimTouch = (opts.scrimTouchEnabled ~= false)
+  local scrim = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent              = mask,
     Name                = opts.scrimName or ("scrim_" .. baseName),
     Image               = opts.scrimImage or STYLE.ASSET_MASK,
@@ -646,8 +719,8 @@ function UiStyle.CreateModalShell(world, opts, api)
     Position            = to_vec2(resolved, sw * 0.5, sh * 0.5),
     Size                = to_vec2(resolved, sw, sh),
     Opacity             = scrimOpacity,
-    TouchEnabled        = true,
-    SwallowTouchEnabled = true,
+    TouchEnabled        = scrimTouch,
+    SwallowTouchEnabled = scrimTouch,
     LocalZOrder         = 0,
   })
 
@@ -668,9 +741,9 @@ function UiStyle.CreateModalShell(world, opts, api)
   if opts.panelColor ~= nil then
     panelDesc.Color = to_color(resolved, opts.panelColor)
   end
-  local panel = world:CreateUnit("EUIImage", panelDesc)
+  local panel = EuiPrimitives.create_unit(world, "EUIImage", panelDesc)
 
-  local btnClose = world:CreateUnit("EUIButton", {
+  local btnClose = EuiPrimitives.create_unit(world, "EUIButton", {
     Parent       = panel,
     Name         = opts.closeBtnName or ("btn_close_" .. baseName),
     NormalImage  = STYLE.ASSET_BTN_CLOSE,
@@ -680,6 +753,8 @@ function UiStyle.CreateModalShell(world, opts, api)
     TouchEnabled = true,
     LocalZOrder  = 5,
   })
+  -- SE EUIButton 切 Disabled 会清空 TouchEnabled 且不自动还原，显式开启并配合 set_disabled 保持
+  btnClose.TouchEnabled = true
 
   local conns = {}
   if opts.onClose then
@@ -786,7 +861,7 @@ function UiStyle.CreateWoodSlot(world, opts, api)
   local slotName = opts.name or "slot_wood"
   local iconScale = opts.iconScale or 0.68
 
-  local root = world:CreateUnit("EUIImage", {
+  local root = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent              = opts.parent,
     Name                = slotName,
     Image               = STYLE.ASSET_SLOT_WOOD_BG,
@@ -799,7 +874,7 @@ function UiStyle.CreateWoodSlot(world, opts, api)
     Visible             = (opts.visible ~= false),
   })
 
-  local border = world:CreateUnit("EUIImage", {
+  local border = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = root,
     Name         = slotName .. "_border",
     Image        = STYLE.ASSET_SLOT_WOOD_BDR,
@@ -811,7 +886,7 @@ function UiStyle.CreateWoodSlot(world, opts, api)
   })
 
   local hasIcon = (opts.iconImage ~= nil and opts.iconImage ~= "")
-  local icon = world:CreateUnit("EUIImage", {
+  local icon = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = root,
     Name         = slotName .. "_icon",
     Image        = hasIcon and opts.iconImage or STYLE.ASSET_SOLID,
@@ -871,7 +946,7 @@ function UiStyle.CreateImage(world, opts, api)
   if opts.zOrder ~= nil then
     desc.LocalZOrder = opts.zOrder
   end
-  return world:CreateUnit("EUIImage", desc)
+  return EuiPrimitives.create_unit(world, "EUIImage", desc)
 end
 
 return UiStyle

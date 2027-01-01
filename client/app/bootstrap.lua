@@ -214,16 +214,23 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
         sw = vw,
         sh = vh,
         Vector2 = e.Vector2,
+        Vector3 = e.Vector3,
         Vector4 = e.Vector4,
         Color = e.Color,
         Enums = e.Enums,
+        getGoodsQuote = make_goods_quote_fn(e),
         onUseHeldItem = actions.onUseHeldItem,
+        onUseBladeExpand = actions.onUseBladeExpand,
+        onUseBladeDefense = actions.onUseBladeDefense,
         onBuyShopItem = actions.onBuyShopItem,
+        onSkipTutorial = actions.onSkipTutorial,
+        onRelearnTutorial = actions.onRelearnTutorial,
         onOpenLeaderboards = function()
           safe_view_call("LeaderboardView", leaderboardView.Open, leaderboardView, "kill")
         end,
         showTipsFn = injectedShowTips,
         projectWorldToUi = actions.projectWorldToUi,
+        getLocalPosition = actions.getLocalPosition,
       })
       if localUserId ~= nil then
         hudView:SetLocalUserId(localUserId)
@@ -242,12 +249,14 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
         sw = vw,
         sh = vh,
         Vector2 = e.Vector2,
+        Vector3 = e.Vector3,
         Vector4 = e.Vector4,
         Color = e.Color,
         Enums = e.Enums,
         getGoodsQuote = make_goods_quote_fn(e),
         onBuyShopItem = actions.onBuyShopItem,
         onCancelPause = actions.onCancelPause,
+        onDetailGoodsChanged = actions.onDetailGoodsChanged,
       })
     end)
 
@@ -260,6 +269,7 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
         sw = vw,
         sh = vh,
         Vector2 = e.Vector2,
+        Vector3 = e.Vector3,
         Vector4 = e.Vector4,
         Color = e.Color,
         Enums = e.Enums,
@@ -288,6 +298,7 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
           sw         = vw,
           sh         = vh,
           Vector2    = e.Vector2,
+          Vector3    = e.Vector3,
           Vector4    = e.Vector4,
           Color      = e.Color,
           Enums      = e.Enums,
@@ -329,6 +340,12 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
       safe_view_call("HudView", hudView.SetCombatHudSuppressed, hudView, suppressed)
     end))
 
+    s:call(spoke.Effect.new("HudTutorialSync", function(es)
+      local tutorial = es:d(signals.tutorial)
+      local now = actions.readServerTime and actions.readServerTime() or nil
+      safe_view_call("HudView", hudView.UpdateTutorial, hudView, tutorial, now)
+    end))
+
     s:call(spoke.Effect.new("HudCombatSync", function(es)
       local hs = es:d(signals.hudStats)
       local mask = es:d(signals.bladeMask)
@@ -353,16 +370,22 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
       safe_view_call("HudView", hudView.UpdateMiniBoard, hudView, leader, boards, uid)
     end))
 
+    local lastTickVal, lastRsRef, lastMemoRef = nil, nil, nil
     s:call(spoke.Effect.new("RespawnPanelSync", function(es)
       local rs = es:d(signals.respawnState)
-      es:d(signals.respawnTick)
+      local tickVal = es:d(signals.respawnTick)
       if rs == nil then
+        lastTickVal, lastRsRef, lastMemoRef = nil, nil, nil
         return
       end
-      if rs.visible then
-        es:d(signals.respawnHudMemo)
+      local memo = rs.visible and es:d(signals.respawnHudMemo) or nil
+      local tickOnly = (tickVal ~= lastTickVal) and (rs == lastRsRef) and (memo == lastMemoRef)
+      lastTickVal, lastRsRef, lastMemoRef = tickVal, rs, memo
+      if tickOnly then
+        safe_view_call("RespawnView", respawnView.UpdateRespawnTick, respawnView, rs, signals.hudStats:now())
+      else
+        safe_view_call("RespawnView", respawnView.UpdateRespawn, respawnView, rs, signals.hudStats:now())
       end
-      safe_view_call("RespawnView", respawnView.UpdateRespawn, respawnView, rs, signals.hudStats:now())
     end))
 
     s:call(spoke.Effect.new("LeaderboardPanelSync", function(es)
@@ -663,6 +686,20 @@ local function mount_session(opts)
     return false, "not_ready"
   end
 
+  local expandSkillFn = function()
+    if hud then
+      return hud:request_use_blade_expand()
+    end
+    return false, "not_ready"
+  end
+
+  local defenseSkillFn = function()
+    if hud then
+      return hud:request_use_blade_defense()
+    end
+    return false, "not_ready"
+  end
+
   local sendIntentFn = opts.sendIntent
   if not sendIntentFn and e.RemoteEvent then
     local intentEvent = e.RemoteEvent.New(Config.EVENTS.INTENT)
@@ -701,11 +738,26 @@ local function mount_session(opts)
       onUseHeldItem = function()
         useItemFn()
       end,
+      onUseBladeExpand = function()
+        expandSkillFn()
+      end,
+      onUseBladeDefense = function()
+        defenseSkillFn()
+      end,
       onBuyShopItem = function(goodsId)
-        hud:request_buy_shop_item(goodsId)
+        return hud:request_buy_shop_item(goodsId)
       end,
       onCancelPause = function()
         hud:cancel_paid_respawn()
+      end,
+      onDetailGoodsChanged = function(goodsId)
+        hud:on_detail_goods_changed(goodsId)
+      end,
+      onSkipTutorial = function()
+        hud:request_skip_tutorial()
+      end,
+      onRelearnTutorial = function()
+        hud:request_relearn_tutorial()
       end,
       onLeaderboardVisibilityChange = function(isOpen)
         hud:set_leaderboard_open(isOpen == true)
@@ -714,6 +766,8 @@ local function mount_session(opts)
       eventGate = fxEventGate,
       projectWorldToUi = (worldPort and type(worldPort.project_world_to_ui) == "function")
         and worldPort.project_world_to_ui or nil,
+      getLocalPosition = (worldPort and type(worldPort.get_local_position) == "function")
+        and worldPort.get_local_position or nil,
     })
   end
 
@@ -767,6 +821,38 @@ local function mount_session(opts)
             gmView:ToggleExpanded()
           elseif not processed and isStudio and e.Enums.KeyCode.H ~= nil and inputObj and inputObj.KeyCode == e.Enums.KeyCode.H then
             toggle_hitbox_debug()
+          end
+        end)
+      end))
+    end
+  end
+
+  if e.game and e.Enums and e.Enums.KeyCode and e.Enums.KeyCode.Q ~= nil then
+    local inputBegan = get_input_began_signal(e)
+    if inputBegan and sessionConnDock ~= nil then
+      sessionConnDock:call("input_blade_expand", StaticScope.new("InputBladeExpandWatcher", function(s)
+        connect_signal_in_epoch(s, inputBegan, function(inputObj, processed)
+          if sessionDisposed or processed or not inputObj then
+            return
+          end
+          if inputObj.KeyCode == e.Enums.KeyCode.Q then
+            expandSkillFn()
+          end
+        end)
+      end))
+    end
+  end
+
+  if e.game and e.Enums and e.Enums.KeyCode and e.Enums.KeyCode.R ~= nil then
+    local inputBegan = get_input_began_signal(e)
+    if inputBegan and sessionConnDock ~= nil then
+      sessionConnDock:call("input_blade_defense", StaticScope.new("InputBladeDefenseWatcher", function(s)
+        connect_signal_in_epoch(s, inputBegan, function(inputObj, processed)
+          if sessionDisposed or processed or not inputObj then
+            return
+          end
+          if inputObj.KeyCode == e.Enums.KeyCode.R then
+            defenseSkillFn()
           end
         end)
       end))

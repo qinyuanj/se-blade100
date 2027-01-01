@@ -217,8 +217,21 @@ function LootDrop.is_blinking(drop, now)
   return remain <= (Config.DROP_BLINK_SEC + TIME_EPS)
 end
 
+local function find_queue_eviction_victim(world, queue)
+  local id = queue and queue.head or nil
+  while id do
+    local drop = world.drops[id]
+    if drop and drop.tutorialOwnerId == nil then
+      return drop
+    end
+    id = drop and drop.evictNext or nil
+  end
+  return nil
+end
+
 local function pick_eviction_victim(world)
-  return world.drops[world.upgradeEviction.head or world.heldEviction.head]
+  return find_queue_eviction_victim(world, world.upgradeEviction)
+    or find_queue_eviction_victim(world, world.heldEviction)
 end
 
 function LootDrop.remove(world, id)
@@ -287,6 +300,7 @@ function LootDrop.spawn(world, spec, now)
     fromDummy = spec.fromDummy == true,
     victimId = spec.victimId,
     iceId = spec.iceId,
+    tutorialOwnerId = spec.tutorialOwnerId,
   }
   world.drops[id] = drop
   world.count = (world.count or 0) + 1
@@ -312,7 +326,13 @@ function LootDrop.find_body_picker(playerGrid, drop, now)
   for i = 1, candCount do
     local snap = pickerQueryBuf[i]
     local p = snap and snap.player
-    if p and StateMatrix.can_pickup_loot(p, now) and Geometry.height_diff_ok(snap.y, drop.y) then
+    local ownerAllowed = drop.tutorialOwnerId == nil
+      or (tostring(snap.userId) == tostring(drop.tutorialOwnerId)
+        and type(p.tutorial) == "table"
+        and p.tutorial.status == "active"
+        and not p.tutorial.rewardClaimed
+        and not p.tutorial.guaranteeEnded)
+    if ownerAllowed and p and StateMatrix.can_pickup_loot(p, now) and Geometry.height_diff_ok(snap.y, drop.y) then
       local dx = snap.x - drop.x
       local dz = snap.z - drop.z
       local d2 = dx * dx + dz * dz

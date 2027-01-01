@@ -36,11 +36,6 @@ local STACKED_BAR_PADDING_V_RATIO = 3
 
 local RANK_SILVER_COLOR = { r = 192, g = 204, b = 218, a = 255, _euiKind = "Color" }
 local RANK_BRONZE_COLOR = { r = 205, g = 138, b = 72,  a = 255, _euiKind = "Color" }
-local ROW_ODD_BG_COLOR = { r = 246, g = 250, b = 255, a = 255, _euiKind = "Color" }
-local ROW_EVEN_BG_COLOR = { r = 236, g = 243, b = 252, a = 255, _euiKind = "Color" }
-local ROW_TOP1_BG_COLOR = { r = 255, g = 246, b = 238, a = 255, _euiKind = "Color" }
-local ROW_TOP1_ACCENT_COLOR = { r = 232, g = 148, b = 96, a = 255, _euiKind = "Color" }
-local ROW_SELF_ACCENT_COLOR = { r = 240, g = 192, b = 96, a = 255, _euiKind = "Color" }
 
 local scaled_font = EuiPrimitives.scaled_font
 local to_int = EuiPrimitives.to_trunc_int
@@ -208,11 +203,11 @@ local function render_board(self)
       if tCache.active ~= isActive then
         tCache.active = isActive
         tNode.btn.setColor(
-          isActive and STYLE.TAB_BG_RISE_COLOR or STYLE.TAB_BG_DEEP_COLOR,
-          STYLE.TAB_BG_RISE_COLOR
+          isActive and STYLE.ICE_ORANGE_COLOR or STYLE.ICE_DEEP_BG_COLOR,
+          isActive and STYLE.ICE_ORANGE_PRESS_COLOR or STYLE.ICE_DEEP_MID_COLOR
         )
         if tNode.btn.label then
-          tNode.btn.label.TextColor = UiStyle.ToColor(api, isActive and STYLE.TXT_INK_COLOR or STYLE.TXT_MUTED_COLOR)
+          tNode.btn.label.TextColor = UiStyle.ToColor(api, STYLE.ICE_SNOW_TEXT_COLOR)
         end
         if tNode.accentBar then
           tNode.accentBar.Visible = isActive
@@ -236,18 +231,18 @@ local function render_board(self)
   if cache._appliedRoomScope ~= isRoom then
     cache._appliedRoomScope = isRoom
     nodes.scopeRoomBtn.setColor(
-      isRoom and STYLE.BTN_CTA_GOLD_COLOR or STYLE.TAB_BG_DEEP_COLOR,
-      STYLE.BTN_CTA_GOLD_PRESS
+      isRoom and STYLE.ICE_ORANGE_COLOR or STYLE.ICE_DEEP_BG_COLOR,
+      isRoom and STYLE.ICE_ORANGE_PRESS_COLOR or STYLE.ICE_DEEP_MID_COLOR
     )
     nodes.scopeGlobalBtn.setColor(
-      (not isRoom) and STYLE.BTN_CTA_GOLD_COLOR or STYLE.TAB_BG_DEEP_COLOR,
-      STYLE.BTN_CTA_GOLD_PRESS
+      (not isRoom) and STYLE.ICE_ORANGE_COLOR or STYLE.ICE_DEEP_BG_COLOR,
+      (not isRoom) and STYLE.ICE_ORANGE_PRESS_COLOR or STYLE.ICE_DEEP_MID_COLOR
     )
     if nodes.scopeRoomBtn.label then
-      nodes.scopeRoomBtn.label.TextColor = UiStyle.ToColor(api, isRoom and STYLE.TXT_INK_COLOR or STYLE.TXT_MUTED_COLOR)
+      nodes.scopeRoomBtn.label.TextColor = UiStyle.ToColor(api, STYLE.ICE_SNOW_TEXT_COLOR)
     end
     if nodes.scopeGlobalBtn.label then
-      nodes.scopeGlobalBtn.label.TextColor = UiStyle.ToColor(api, (not isRoom) and STYLE.TXT_INK_COLOR or STYLE.TXT_MUTED_COLOR)
+      nodes.scopeGlobalBtn.label.TextColor = UiStyle.ToColor(api, STYLE.ICE_SNOW_TEXT_COLOR)
     end
   end
 
@@ -305,30 +300,30 @@ local function render_board(self)
         end
       end
       local tagText = ""
-      local tagColor = STYLE.TXT_MUTED_COLOR
+      local tagColor = STYLE.ICE_SNOW_TEXT_COLOR
       local tagColorTag = "muted"
       if isLeaderRow then
         tagText = "榜首"
-        tagColor = STYLE.LEADER_RED_COLOR
+        tagColor = STYLE.ICE_ORANGE_COLOR
         tagColorTag = "leader"
       elseif isSelf then
         tagText = "我"
-        tagColor = STYLE.BTN_CTA_GOLD_PRESS
+        tagColor = STYLE.ICE_GOLD_COLOR
         tagColorTag = "self"
       end
 
       local isEvenRow = (i % 2 == 0)
-      local baseRowColor = isEvenRow and ROW_EVEN_BG_COLOR or ROW_ODD_BG_COLOR
+      local baseRowColor = isEvenRow and STYLE.ICE_ROW_ALT_BG_COLOR or STYLE.ICE_DEEP_BG_COLOR
       local baseRowTag = isEvenRow and "even" or "odd"
       local bgTag = isSelf and "self" or ((rankNum == 1) and "top1" or baseRowTag)
-      local bgColor = isSelf and STYLE.ROW_SELF_BG_COLOR or ((rankNum == 1) and ROW_TOP1_BG_COLOR or baseRowColor)
+      local bgColor = isSelf and STYLE.ROW_SELF_BG_COLOR or ((rankNum == 1) and STYLE.ICE_DEEP_MID_COLOR or baseRowColor)
       set_dirty_color(rCache, "bgColor", bgColor, bgTag, rNode.bg, "Color", api)
 
       local borderTag = isSelf and "self" or ((rankNum == 1) and "top1" or baseRowTag)
-      local borderColor = isSelf and ROW_SELF_ACCENT_COLOR or ((rankNum == 1) and ROW_TOP1_ACCENT_COLOR or baseRowColor)
+      local borderColor = isSelf and STYLE.ICE_GOLD_COLOR or ((rankNum == 1) and STYLE.ICE_ORANGE_COLOR or baseRowColor)
       set_dirty_color(rCache, "borderColor", borderColor, borderTag, rNode.border, "Color", api)
 
-      local rankColor = STYLE.TXT_INK_COLOR
+      local rankColor = STYLE.ICE_SNOW_TEXT_COLOR
       local rankTag = "normal"
       if rankNum == 1 then
         rankColor = STYLE.SHIELD_GOLD_COLOR
@@ -680,6 +675,11 @@ local function build_view(self, ctx)
     closeBtnSize  = m.closeSize,
     titleY        = m.titleY,
     titleH        = m.titleH,
+    modalImage    = STYLE.ASSET_SOLID,
+    panelColor    = STYLE.ICE_DEEP_BG_COLOR,
+    stretchArea   = STYLE.SA_PANEL,
+    scrimColor    = STYLE.ICE_SCRIM_COLOR,
+    scrimTouchEnabled = false,
     zOrder        = 65,
     visible       = false,
     title         = "百人转刀 · 排行榜",
@@ -690,6 +690,12 @@ local function build_view(self, ctx)
   }, api)
   append_conns(self.conns, shell.conns)
   self._shell = shell
+  if shell.titleLabel then
+    shell.titleLabel.TextColor = UiStyle.ToColor(api, STYLE.ICE_SNOW_TEXT_COLOR)
+    shell.titleLabel.OutlineEnabled = true
+    shell.titleLabel.OutlineColor = UiStyle.ToColor(api, STYLE.ICE_OUTLINE_COLOR)
+    shell.titleLabel.OutlineWidth = 2
+  end
 
   local panel = shell.panel
   self.nodes.mask = shell.mask
@@ -702,11 +708,11 @@ local function build_view(self, ctx)
   local hLeft = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Left or nil
   local hRight = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Right or nil
 
-  local tabStripBg = world:CreateUnit("EUIImage", {
+  local tabStripBg = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = panel,
     Name         = "panel_boardTabsBar",
     Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.WOOD_OUTER_COLOR),
+    Color        = UiStyle.ToColor(api, STYLE.ICE_DEEP_MID_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
     Position     = UiStyle.ToVector2(api, w * 0.5, m.tabCenterY),
     Size         = UiStyle.ToVector2(api, m.innerW, m.tabBarH),
@@ -723,10 +729,14 @@ local function build_view(self, ctx)
       y          = m.tabCenterY,
       w          = m.tabW,
       h          = m.tabH,
-      color      = STYLE.TAB_BG_DEEP_COLOR,
-      pressColor = STYLE.TAB_BG_RISE_COLOR,
+      color      = STYLE.ICE_DEEP_BG_COLOR,
+      pressColor = STYLE.ICE_DEEP_MID_COLOR,
       text       = def.label,
-      textColor  = STYLE.TXT_MUTED_COLOR,
+      textColor  = STYLE.ICE_SNOW_TEXT_COLOR,
+      outlineEnabled = true,
+      outlineColor   = STYLE.ICE_OUTLINE_COLOR,
+      outlineWidth   = 2,
+      pressScale     = 0.94,
       fontSize   = m.fsBadge,
       zOrder     = 3,
       onClick    = function()
@@ -739,11 +749,11 @@ local function build_view(self, ctx)
     }, api)
     append_conns(self.conns, btnHandle.conns)
 
-    local accentBar = world:CreateUnit("EUIImage", {
+    local accentBar = EuiPrimitives.create_unit(world, "EUIImage", {
       Parent       = btnHandle.root,
       Name         = "bar_tabAccent_" .. def.key,
       Image        = STYLE.ASSET_SOLID,
-      Color        = UiStyle.ToColor(api, STYLE.TAB_ACCENT_BAR_COLOR),
+      Color        = UiStyle.ToColor(api, STYLE.ICE_GOLD_COLOR),
       StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
       Position     = UiStyle.ToVector2(api, m.tabW * 0.5, m.tabH - 2),
       Size         = UiStyle.ToVector2(api, m.tabW, 4),
@@ -761,11 +771,11 @@ local function build_view(self, ctx)
     self.cache.tabs[def.key] = {}
   end
 
-  local scopeBar = world:CreateUnit("EUIImage", {
+  local scopeBar = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = panel,
     Name         = "panel_scopeBar",
     Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.PARCHMENT_INSET_COLOR),
+    Color        = UiStyle.ToColor(api, STYLE.ICE_DEEP_MID_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
     Position     = UiStyle.ToVector2(api, w * 0.5, m.scopeCenterY),
     Size         = UiStyle.ToVector2(api, m.innerW, m.scopeBarH),
@@ -780,10 +790,14 @@ local function build_view(self, ctx)
     y          = m.scopeBtnCenterY,
     w          = m.scopeBtnW,
     h          = m.scopeBtnH,
-    color      = STYLE.BTN_CTA_GOLD_COLOR,
-    pressColor = STYLE.BTN_CTA_GOLD_PRESS,
+    color      = STYLE.ICE_ORANGE_COLOR,
+    pressColor = STYLE.ICE_ORANGE_PRESS_COLOR,
     text       = "本局实时 Top10",
-    textColor  = STYLE.TXT_INK_COLOR,
+    textColor  = STYLE.ICE_SNOW_TEXT_COLOR,
+    outlineEnabled = true,
+    outlineColor   = STYLE.ICE_OUTLINE_COLOR,
+    outlineWidth   = 2,
+    pressScale     = 0.94,
     fontSize   = m.fsMicro,
     onClick    = function()
       self._activeScope = "room"
@@ -803,10 +817,14 @@ local function build_view(self, ctx)
     y          = m.scopeBtnCenterY,
     w          = m.scopeBtnW,
     h          = m.scopeBtnH,
-    color      = STYLE.TAB_BG_DEEP_COLOR,
-    pressColor = STYLE.BTN_CTA_GOLD_PRESS,
+    color      = STYLE.ICE_DEEP_BG_COLOR,
+    pressColor = STYLE.ICE_DEEP_MID_COLOR,
     text       = "全服历史 Top10",
-    textColor  = STYLE.TXT_MUTED_COLOR,
+    textColor  = STYLE.ICE_SNOW_TEXT_COLOR,
+    outlineEnabled = true,
+    outlineColor   = STYLE.ICE_OUTLINE_COLOR,
+    outlineWidth   = 2,
+    pressScale     = 0.94,
     fontSize   = m.fsMicro,
     onClick    = function()
       self._activeScope = "global"
@@ -828,17 +846,20 @@ local function build_view(self, ctx)
     w            = m.hintW,
     h            = m.scopeHintH,
     fontSize     = m.fsHint,
-    textColor    = STYLE.TXT_MUTED_COLOR,
+    textColor    = STYLE.ICE_SNOW_TEXT_COLOR,
+    outlineEnabled = true,
+    outlineColor   = STYLE.ICE_OUTLINE_COLOR,
+    outlineWidth   = 2,
     hAlign       = hRight,
     touchEnabled = false,
   }, api)
 
   -- 列表与空态区域铺设实色底板，避免 ASSET_MODAL_LIGHT 在高画幅下 9-slice 拉伸露出透底横缝
-  local listBg = world:CreateUnit("EUIImage", {
+  local listBg = EuiPrimitives.create_unit(world, "EUIImage", {
     Parent       = panel,
     Name         = "panel_boardListBg",
     Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.PARCHMENT_BG_COLOR),
+    Color        = UiStyle.ToColor(api, STYLE.ICE_DEEP_MID_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
     Position     = UiStyle.ToVector2(api, w * 0.5, m.listCenterY),
     Size         = UiStyle.ToVector2(api, m.innerW, m.listH),
@@ -868,13 +889,13 @@ local function build_view(self, ctx)
     listDesc.ListviewGravity = enums.EUIListviewGravity.Left
   end
 
-  local listView = world:CreateUnit("EUIListView", listDesc)
+  local listView = EuiPrimitives.create_unit(world, "EUIListView", listDesc)
   self.nodes.listView = listView
 
   local lblH = math.max(10, m.rH - 4)
   for i = 1, MAX_ROWS do
-    local initRowColor = (i % 2 == 0) and ROW_EVEN_BG_COLOR or ROW_ODD_BG_COLOR
-    local border = world:CreateUnit("EUIImage", {
+    local initRowColor = (i % 2 == 0) and STYLE.ICE_ROW_ALT_BG_COLOR or STYLE.ICE_DEEP_BG_COLOR
+    local border = EuiPrimitives.create_unit(world, "EUIImage", {
       Parent       = listView,
       Name         = "row_board_" .. tostring(i),
       Image        = STYLE.ASSET_SOLID,
@@ -886,7 +907,7 @@ local function build_view(self, ctx)
       TouchEnabled = false,
     })
 
-    local rowBg = world:CreateUnit("EUIImage", {
+    local rowBg = EuiPrimitives.create_unit(world, "EUIImage", {
       Parent       = border,
       Name         = "row_boardBg_" .. tostring(i),
       Image        = STYLE.ASSET_SOLID,
@@ -897,7 +918,7 @@ local function build_view(self, ctx)
       TouchEnabled = false,
     })
 
-    local rankIcon = world:CreateUnit("EUIImage", {
+    local rankIcon = EuiPrimitives.create_unit(world, "EUIImage", {
       Parent       = rowBg,
       Name         = "img_rowRankIcon_" .. tostring(i),
       Image        = STYLE.ASSET_CROWN,
@@ -916,7 +937,10 @@ local function build_view(self, ctx)
       w            = m.rankLblW,
       h            = lblH,
       fontSize     = m.fsBody,
-      textColor    = STYLE.TXT_INK_COLOR,
+      textColor    = STYLE.ICE_SNOW_TEXT_COLOR,
+      outlineEnabled = true,
+      outlineColor   = STYLE.ICE_OUTLINE_COLOR,
+      outlineWidth   = 2,
       hAlign       = hLeft,
       touchEnabled = false,
     }, api)
@@ -930,7 +954,10 @@ local function build_view(self, ctx)
       w            = m.nameW,
       h            = lblH,
       fontSize     = m.fsBody,
-      textColor    = STYLE.TXT_INK_COLOR,
+      textColor    = STYLE.ICE_SNOW_TEXT_COLOR,
+      outlineEnabled = true,
+      outlineColor   = STYLE.ICE_OUTLINE_COLOR,
+      outlineWidth   = 2,
       hAlign       = hLeft,
       touchEnabled = false,
     }, api)
@@ -944,7 +971,10 @@ local function build_view(self, ctx)
       w            = m.scoreW,
       h            = lblH,
       fontSize     = m.fsBody,
-      textColor    = STYLE.TXT_INK_COLOR,
+      textColor    = STYLE.ICE_SNOW_TEXT_COLOR,
+      outlineEnabled = true,
+      outlineColor   = STYLE.ICE_OUTLINE_COLOR,
+      outlineWidth   = 2,
       hAlign       = hRight,
       touchEnabled = false,
     }, api)
@@ -958,7 +988,10 @@ local function build_view(self, ctx)
       w            = m.tagW,
       h            = lblH,
       fontSize     = m.fsMicro,
-      textColor    = STYLE.TXT_MUTED_COLOR,
+      textColor    = STYLE.ICE_SNOW_TEXT_COLOR,
+      outlineEnabled = true,
+      outlineColor   = STYLE.ICE_OUTLINE_COLOR,
+      outlineWidth   = 2,
       hAlign       = hRight,
       touchEnabled = false,
     }, api)
@@ -985,7 +1018,10 @@ local function build_view(self, ctx)
     w            = m.innerW,
     h            = math.min(m.listH, 48 * scale),
     fontSize     = m.fsSub,
-    textColor    = STYLE.TXT_MUTED_COLOR,
+    textColor    = STYLE.ICE_SNOW_TEXT_COLOR,
+    outlineEnabled = true,
+    outlineColor   = STYLE.ICE_OUTLINE_COLOR,
+    outlineWidth   = 2,
     visible      = false,
     touchEnabled = false,
     zOrder       = 3,
